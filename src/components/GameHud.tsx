@@ -1,0 +1,219 @@
+import React from 'react';
+import { Volume2, VolumeX, Pause, RotateCcw } from 'lucide-react';
+import { EXTRACTION_START_TIME, HudSnapshot } from '../game/types';
+
+interface GameHudProps {
+  hud: HudSnapshot;
+  muted: boolean;
+  dashBarRef: React.RefObject<HTMLDivElement | null>;
+  shockBarRef: React.RefObject<HTMLDivElement | null>;
+  timerTextRef: React.RefObject<HTMLSpanElement | null>;
+  onToggleMute: () => void;
+  onPause: () => void;
+  onRestart: () => void;
+  onTriggerDash: () => void;
+  onTriggerShockwave: () => void;
+  onToggleHuddle: (active: boolean) => void;
+}
+
+export const GameHud: React.FC<GameHudProps> = ({
+  hud,
+  muted,
+  dashBarRef,
+  shockBarRef,
+  timerTextRef,
+  onToggleMute,
+  onPause,
+  onRestart,
+  onTriggerDash,
+  onTriggerShockwave,
+  onToggleHuddle,
+}) => {
+  const initialSeconds = hud.extractionActive
+    ? Math.ceil(hud.extractionTimeLeft)
+    : Math.max(0, Math.ceil(EXTRACTION_START_TIME - hud.elapsedTime));
+
+  return (
+    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-2.5 sm:p-5">
+      {/* Top Perimeter Clusters */}
+      <div className="flex items-start justify-between gap-2 sm:gap-4">
+        {/* Top-Left: Acorn Herd Count */}
+        <div className="wood-plaque rounded-lg px-2.5 py-1.5 sm:px-4 sm:py-2.5 flex items-center gap-2 sm:gap-3.5 shrink-0">
+          <svg viewBox="0 0 24 24" className="w-6 h-6 sm:w-8 sm:h-8 shrink-0" aria-hidden="true">
+            <ellipse cx="12" cy="14.5" rx="6.5" ry="7" fill="#d97706" stroke="#1c1208" strokeWidth="1.8" />
+            <path
+              d="M4.5 9.5 C4.5 5.5 19.5 5.5 19.5 9.5 C19.5 11.2 16 11.6 12 11.6 C8 11.6 4.5 11.2 4.5 9.5 Z"
+              fill="#78350f"
+              stroke="#1c1208"
+              strokeWidth="1.8"
+            />
+            <path d="M12 3.2 L12.8 6.2" stroke="#451a03" strokeWidth="2" strokeLinecap="round" />
+          </svg>
+          <div>
+            <div className="text-[10px] sm:text-[11px] font-bold text-[#d6cba8] tracking-wide whitespace-nowrap">
+              生存どんぐり
+            </div>
+            <div className="flex items-baseline gap-1">
+              <span
+                data-testid="alive-count"
+                className={`font-mono-num text-xl sm:text-3xl font-bold leading-none hud-text-stroke ${
+                  hud.aliveAcorns <= 10 ? 'text-[#fb7185]' : 'text-[#fef3c7]'
+                }`}
+              >
+                {hud.aliveAcorns}
+              </span>
+              <span className="font-mono-num text-[11px] sm:text-xs text-[#b5a888]">
+                /{hud.initialAcorns}
+              </span>
+            </div>
+          </div>
+          {hud.extractionActive && (
+            <div className="pl-2 sm:pl-3 border-l border-[#6e5536]">
+              <div className="text-[10px] sm:text-[11px] font-bold text-[#6ee7b7] whitespace-nowrap">
+                脱出
+              </div>
+              <div className="font-mono-num text-lg sm:text-xl font-bold text-[#34d399] leading-none">
+                {hud.rescuedAcorns}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Top-Center: Wave & Timer */}
+        <div className="wood-plaque rounded-lg px-2.5 py-1.5 sm:px-5 sm:py-2 flex flex-col items-center sm:min-w-[170px] shrink-0">
+          <div className="text-[10px] sm:text-xs font-bold text-[#fbbf24] whitespace-nowrap">
+            {hud.extractionActive ? '脱出の巣穴 開放中' : `第${hud.wave}波 · 逃げ切れ`}
+          </div>
+          <div className="flex items-baseline gap-1 sm:gap-1.5 mt-0.5">
+            <span className="text-[10px] sm:text-[11px] text-[#d6cba8] whitespace-nowrap">
+              {hud.extractionActive ? '閉鎖まで' : '巣穴まで'}
+            </span>
+            <span
+              ref={timerTextRef}
+              className="font-mono-num text-base sm:text-xl font-bold text-[#fef3c7] leading-none"
+            >
+              {initialSeconds}秒
+            </span>
+          </div>
+        </div>
+
+        {/* Top-Right: Compact Utility Icon Buttons */}
+        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={muted ? '音声オン (M)' : 'ミュート (M)'}
+            title={muted ? '音声オン (M)' : 'ミュート (M)'}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleMute();
+            }}
+            className="wood-plaque w-9 h-9 sm:w-10 sm:h-10 rounded-lg flex items-center justify-center text-[#fef3c7] hover:border-[#fbbf24] cursor-pointer transition-colors"
+          >
+            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="一時停止 (P)"
+            title="一時停止 (P / Esc)"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onPause();
+            }}
+            className="wood-plaque w-9 h-9 sm:w-10 sm:h-10 rounded-lg flex items-center justify-center text-[#fef3c7] hover:border-[#fbbf24] cursor-pointer transition-colors"
+          >
+            <Pause className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="リスタート (R)"
+            title="リスタート (R)"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onRestart();
+            }}
+            className="wood-plaque w-9 h-9 sm:w-10 sm:h-10 rounded-lg flex items-center justify-center text-[#fef3c7] hover:border-[#fbbf24] cursor-pointer transition-colors"
+          >
+            <RotateCcw className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Bottom-Left: Action Gauges (also clickable for mouse/touch) */}
+      <div className="flex items-end justify-between gap-3">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-2 sm:gap-2.5">
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onTriggerDash();
+            }}
+            className="wood-plaque rounded-lg px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-left min-w-[112px] sm:min-w-[136px] cursor-pointer hover:border-[#fbbf24] transition-colors"
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs font-bold text-[#fef3c7] whitespace-nowrap">
+              <span>一斉ダッシュ</span>
+              <span className="font-mono-num text-[10px] sm:text-[11px] text-[#fbbf24]">[Space]</span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#120e0a] overflow-hidden">
+              <div
+                ref={dashBarRef}
+                className="h-full w-full bg-[#fbbf24] origin-left"
+                style={{ transform: `scaleX(${hud.dashReadyRatio})` }}
+              />
+            </div>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onTriggerShockwave();
+            }}
+            className="wood-plaque rounded-lg px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-left min-w-[116px] sm:min-w-[136px] cursor-pointer hover:border-[#fbbf24] transition-colors"
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs font-bold text-[#fef3c7] whitespace-nowrap">
+              <span>どんぐり衝撃波</span>
+              <span className="font-mono-num text-[10px] sm:text-[11px] text-[#fde047]">[F]</span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#120e0a] overflow-hidden">
+              <div
+                ref={shockBarRef}
+                className="h-full w-full bg-[#fde047] origin-left"
+                style={{ transform: `scaleX(${hud.shockwaveReadyRatio})` }}
+              />
+            </div>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            onPointerDown={() => onToggleHuddle(true)}
+            onPointerUp={() => onToggleHuddle(false)}
+            onPointerLeave={() => onToggleHuddle(false)}
+            className={`wood-plaque rounded-lg px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-left cursor-pointer transition-colors ${
+              hud.huddling ? 'border-[#fbbf24] bg-[#452b12]/90' : ''
+            }`}
+          >
+            <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-bold text-[#fef3c7] whitespace-nowrap">
+              <span>密集陣形</span>
+              <span className="font-mono-num text-[10px] sm:text-[11px] text-[#d6cba8]">[Shift]</span>
+            </div>
+            <div className="text-[10px] sm:text-[11px] text-[#b5a888] mt-0.5 whitespace-nowrap">
+              {hud.huddling ? 'ギュッと密集中' : '長押しで縮小'}
+            </div>
+          </button>
+        </div>
+
+        <div className="wood-plaque rounded-lg px-3.5 py-2 text-xs text-[#d6cba8] hidden sm:block whitespace-nowrap">
+          <span>捕食被害</span>
+          <span className="mx-1.5 text-[#8c6d46]">·</span>
+          <span className="font-mono-num font-bold text-[#fda4af]">{hud.eatenAcorns}匹</span>
+        </div>
+      </div>
+    </div>
+  );
+};

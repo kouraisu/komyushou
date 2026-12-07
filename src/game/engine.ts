@@ -1,0 +1,1299 @@
+import {
+  ARENA_HEIGHT,
+  ARENA_MARGIN,
+  ARENA_WIDTH,
+  Acorn,
+  DifficultyMode,
+  EXTRACTION_DURATION,
+  EXTRACTION_START_TIME,
+  FloatingText,
+  GameOutcome,
+  GamePhase,
+  HudSnapshot,
+  INITIAL_ACORN_COUNT,
+  InputState,
+  MAX_FLOATING_TEXTS,
+  MAX_PARTICLES,
+  Obstacle,
+  Particle,
+  Predator,
+  PredatorKind,
+  SanctuaryGate,
+  StrayAcorn,
+  Vec2,
+} from './types';
+
+export interface SimCallbacks {
+  onDash?: () => void;
+  onShockwave?: () => void;
+  onChomp?: () => void;
+  onTelegraph?: () => void;
+  onRescue?: () => void;
+  onGateOpen?: () => void;
+  onVictory?: () => void;
+  onDefeat?: () => void;
+}
+
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+
+export function computeFormationOffset(slotIndex: number, totalAlive: number, huddling: boolean): Vec2 {
+  if (slotIndex <= 0 || totalAlive <= 1) {
+    return { x: 0, y: 0 };
+  }
+  const spacing = huddling ? 16.5 : 26;
+  const r = spacing * Math.sqrt(slotIndex);
+  const theta = slotIndex * GOLDEN_ANGLE;
+  return {
+    x: Math.cos(theta) * r,
+    y: Math.sin(theta) * r,
+  };
+}
+
+export function clampToArena(pos: Vec2, radius: number): Vec2 {
+  const minX = ARENA_MARGIN + radius;
+  const maxX = ARENA_WIDTH - ARENA_MARGIN - radius;
+  const minY = ARENA_MARGIN + radius;
+  const maxY = ARENA_HEIGHT - ARENA_MARGIN - radius;
+  return {
+    x: Math.max(minX, Math.min(maxX, pos.x)),
+    y: Math.max(minY, Math.min(maxY, pos.y)),
+  };
+}
+
+export function resolveObstaclePush(pos: Vec2, radius: number, obstacles: Obstacle[]): { x: number; y: number; hit: boolean } {
+  let x = pos.x;
+  let y = pos.y;
+  let hit = false;
+  for (let i = 0; i < obstacles.length; i++) {
+    const obs = obstacles[i];
+    const dx = x - obs.x;
+    const dy = y - obs.y;
+    const minDist = radius + obs.radius;
+    const distSq = dx * dx + dy * dy;
+    if (distSq < minDist * minDist) {
+      const dist = Math.sqrt(distSq) || 0.001;
+      const push = minDist - dist;
+      x += (dx / dist) * push;
+      y += (dy / dist) * push;
+      hit = true;
+    }
+  }
+  const clamped = clampToArena({ x, y }, radius);
+  if (clamped.x !== x || clamped.y !== y) {
+    hit = true;
+  }
+  return { x: clamped.x, y: clamped.y, hit };
+}
+
+export function computeScoreAndRank(
+  aliveAcorns: number,
+  rescuedAcorns: number,
+  elapsedTime: number,
+  outcome: GameOutcome,
+  difficulty: DifficultyMode
+): { score: number; rank: 'S' | 'A' | 'B' | 'C' } {
+  const saved = outcome === 'victory' ? rescuedAcorns + aliveAcorns : aliveAcorns + rescuedAcorns;
+  const mult = difficulty === 'hard' ? 1.35 : 1;
+  const outcomeBonus = outcome === 'victory' ? 1500 : 0;
+  const score = Math.round((saved * 120 + Math.floor(elapsedTime) * 15 + outcomeBonus) * mult);
+  let rank: 'S' | 'A' | 'B' | 'C' = 'C';
+  if (outcome === 'victory') {
+    if (saved >= 36) rank = 'S';
+    else if (saved >= 22) rank = 'A';
+    else if (saved >= 10) rank = 'B';
+    else rank = 'C';
+  } else {
+    if (elapsedTime >= 50) rank = 'B';
+    else rank = 'C';
+  }
+  return { score, rank };
+}
+
+export function createArenaObstacles(): Obstacle[] {
+  const cx = ARENA_WIDTH / 2;
+  const cy = ARENA_HEIGHT / 2;
+  // Wide open center (>= 260px clear radius around spawn)
+  return [
+    { id: 1, x: cx - 440, y: cy - 260, radius: 56, kind: 'rock', angle: 0.2 },
+    { id: 2, x: cx + 440, y: cy - 260, radius: 58, kind: 'log', angle: -0.35 },
+    { id: 3, x: cx - 480, y: cy + 250, radius: 60, kind: 'log', angle: 0.45 },
+    { id: 4, x: cx + 470, y: cy + 260, radius: 54, kind: 'rock', angle: -0.2 },
+    { id: 5, x: cx, y: cy - 410, radius: 52, kind: 'rock', angle: 0.8 },
+    { id: 6, x: cx, y: cy + 410, radius: 52, kind: 'rock', angle: -0.6 },
+  ];
+}
+
+export class GameSimulation {
+  public phase: GamePhase = 'title';
+  public outcome: GameOutcome = 'none';
+  public difficulty: DifficultyMode = 'normal';
+
+  public obstacles: Obstacle[] = createArenaObstacles();
+  public acorns: Acorn[] = [];
+  public predators: Predator[] = [];
+  public strays: StrayAcorn[] = [];
+  public gate: SanctuaryGate = {
+    active: false,
+    x: ARENA_WIDTH - 240,
+    y: ARENA_HEIGHT / 2,
+    radius: 78,
+    openProgress: 0,
+  };
+
+  public particles: Particle[] = [];
+  public floatingTexts: FloatingText[] = [];
+  private particleCursor = 0;
+  private textCursor = 0;
+
+  public guideX = ARENA_WIDTH / 2;
+  public guideY = ARENA_HEIGHT / 2;
+  public cameraX = ARENA_WIDTH / 2;
+  public cameraY = ARENA_HEIGHT / 2;
+
+  public elapsedTime = 0;
+  public extractionTimeLeft = EXTRACTION_DURATION;
+  public wave = 1;
+  public titlePanTime = 0;
+
+  public dashTimer = 0;
+  public dashCooldown = 0;
+  public dashBufferTimer = 0;
+
+  public shockwaveCooldown = 0;
+  public shockwaveRingTimer = 0;
+  public shockwaveRingX = 0;
+  public shockwaveRingY = 0;
+
+  public huddling = false;
+  public hitstopTimer = 0;
+  public trauma = 0;
+  public defeatBeatTimer = 0;
+
+  public rescuedAcorns = 0;
+  public eatenAcorns = 0;
+  public bestScore = 0;
+
+  private nextEntityId = 1;
+  private spawnTimer = 1.4;
+  private straySpawnTimer = 6.0;
+  private callbacks: SimCallbacks;
+
+  constructor(callbacks: SimCallbacks = {}, initialBestScore = 0) {
+    this.callbacks = callbacks;
+    this.bestScore = initialBestScore;
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      this.particles.push({
+        active: false,
+        x: 0,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        size: 4,
+        life: 0,
+        maxLife: 1,
+        color: '#ffffff',
+        kind: 'dust',
+      });
+    }
+    for (let i = 0; i < MAX_FLOATING_TEXTS; i++) {
+      this.floatingTexts.push({
+        active: false,
+        x: 0,
+        y: 0,
+        vy: -30,
+        text: '',
+        color: '#ffffff',
+        life: 0,
+        maxLife: 0.9,
+      });
+    }
+    this.resetWorld('title');
+  }
+
+  public resetWorld(targetPhase: GamePhase, difficulty: DifficultyMode = this.difficulty): void {
+    this.phase = targetPhase;
+    this.difficulty = difficulty;
+    this.outcome = 'none';
+    this.obstacles = createArenaObstacles();
+    this.acorns = [];
+    this.predators = [];
+    this.strays = [];
+    this.guideX = ARENA_WIDTH / 2;
+    this.guideY = ARENA_HEIGHT / 2;
+    this.cameraX = this.guideX;
+    this.cameraY = this.guideY;
+    this.elapsedTime = 0;
+    this.extractionTimeLeft = EXTRACTION_DURATION;
+    this.wave = 1;
+    this.dashTimer = 0;
+    this.dashCooldown = 0;
+    this.dashBufferTimer = 0;
+    this.shockwaveCooldown = 0;
+    this.shockwaveRingTimer = 0;
+    this.huddling = false;
+    this.hitstopTimer = 0;
+    this.trauma = 0;
+    this.defeatBeatTimer = 0;
+    this.rescuedAcorns = 0;
+    this.eatenAcorns = 0;
+    this.spawnTimer = targetPhase === 'playing' ? 1.6 : 999;
+    this.straySpawnTimer = 5.5;
+    this.gate = {
+      active: false,
+      x: ARENA_WIDTH - 240,
+      y: ARENA_HEIGHT / 2,
+      radius: 78,
+      openProgress: 0,
+    };
+
+    for (let i = 0; i < MAX_PARTICLES; i++) this.particles[i].active = false;
+    for (let i = 0; i < MAX_FLOATING_TEXTS; i++) this.floatingTexts[i].active = false;
+
+    for (let i = 0; i < INITIAL_ACORN_COUNT; i++) {
+      const off = computeFormationOffset(i, INITIAL_ACORN_COUNT, false);
+      this.acorns.push({
+        id: this.nextEntityId++,
+        x: this.guideX + off.x,
+        y: this.guideY + off.y,
+        vx: 0,
+        vy: 0,
+        radius: 10.5,
+        slotIndex: i,
+        gaitPhase: (i * 0.45) % (Math.PI * 2),
+        scaleX: 1,
+        scaleY: 1,
+        invulnTimer: 0,
+        alive: true,
+        rescued: false,
+        seed: (i * 0.6180339) % 1,
+      });
+    }
+
+    if (targetPhase === 'title') {
+      // Decorative ambient squirrels patrolling distant corners on title screen
+      this.spawnPredator('squirrel', ARENA_WIDTH / 2 - 420, ARENA_HEIGHT / 2 - 220);
+      this.spawnPredator('squirrel', ARENA_WIDTH / 2 + 430, ARENA_HEIGHT / 2 + 210);
+      this.spawnPredator('crow', ARENA_WIDTH / 2 + 280, ARENA_HEIGHT / 2 - 280);
+    } else if (targetPhase === 'playing') {
+      // Approachable opening: spawn 2 initial squirrels in far corners for 3.5+ seconds of safe breathing room
+      this.spawnPredator('squirrel', ARENA_MARGIN + 90, ARENA_MARGIN + 90);
+      this.spawnPredator('squirrel', ARENA_WIDTH - ARENA_MARGIN - 90, ARENA_HEIGHT - ARENA_MARGIN - 90);
+    }
+  }
+
+  public startRun(difficulty: DifficultyMode = this.difficulty): void {
+    this.resetWorld('playing', difficulty);
+  }
+
+  public getAliveAcorns(): Acorn[] {
+    return this.acorns.filter((a) => a.alive && !a.rescued);
+  }
+
+  public getSwarmCentroid(): Vec2 {
+    let sx = 0;
+    let sy = 0;
+    let count = 0;
+    for (let i = 0; i < this.acorns.length; i++) {
+      const a = this.acorns[i];
+      if (a.alive && !a.rescued) {
+        sx += a.x;
+        sy += a.y;
+        count++;
+      }
+    }
+    if (count === 0) return { x: this.guideX, y: this.guideY };
+    return { x: sx / count, y: sy / count };
+  }
+
+  public getActiveAttackTokenCount(): number {
+    let tokens = 0;
+    for (let i = 0; i < this.predators.length; i++) {
+      if (this.predators[i].hasToken) tokens++;
+    }
+    return tokens;
+  }
+
+  public getMaxAttackTokens(): number {
+    return this.difficulty === 'hard' ? 4 : 3;
+  }
+
+  public spawnParticle(
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+    size: number,
+    maxLife: number,
+    color: string,
+    kind: Particle['kind'] = 'dust'
+  ): void {
+    const p = this.particles[this.particleCursor];
+    this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
+    p.active = true;
+    p.x = x;
+    p.y = y;
+    p.vx = vx;
+    p.vy = vy;
+    p.size = size;
+    p.life = maxLife;
+    p.maxLife = maxLife;
+    p.color = color;
+    p.kind = kind;
+  }
+
+  public spawnFloatingText(x: number, y: number, text: string, color: string): void {
+    const ft = this.floatingTexts[this.textCursor];
+    this.textCursor = (this.textCursor + 1) % MAX_FLOATING_TEXTS;
+    ft.active = true;
+    ft.x = x;
+    ft.y = y;
+    ft.vy = -38;
+    ft.text = text;
+    ft.color = color;
+    ft.life = 0.85;
+    ft.maxLife = 0.85;
+  }
+
+  public spawnPredator(kind: PredatorKind, x: number, y: number): Predator {
+    const configs: Record<PredatorKind, { radius: number }> = {
+      squirrel: { radius: 19 },
+      boar: { radius: 27 },
+      crow: { radius: 20 },
+      bear: { radius: 36 },
+    };
+    const predator: Predator = {
+      id: this.nextEntityId++,
+      kind,
+      x,
+      y,
+      vx: 0,
+      vy: 0,
+      radius: configs[kind].radius,
+      facing: 0,
+      state: 'hunt',
+      stateTimer: 0,
+      targetX: x,
+      targetY: y,
+      dirX: 1,
+      dirY: 0,
+      eatenCount: 0,
+      gaitPhase: 0,
+      flashTimer: 0,
+      scaleX: 1,
+      scaleY: 1,
+      hasToken: false,
+      orbitAngle: Math.random() * Math.PI * 2,
+    };
+    this.predators.push(predator);
+    return predator;
+  }
+
+  private spawnPredatorAtEdge(kind: PredatorKind): Predator {
+    const side = Math.floor(Math.random() * 4);
+    let x = ARENA_MARGIN + 30;
+    let y = ARENA_MARGIN + 30;
+    if (side === 0) {
+      x = ARENA_MARGIN + 40 + Math.random() * (ARENA_WIDTH - ARENA_MARGIN * 2 - 80);
+      y = ARENA_MARGIN + 24;
+    } else if (side === 1) {
+      x = ARENA_WIDTH - ARENA_MARGIN - 24;
+      y = ARENA_MARGIN + 40 + Math.random() * (ARENA_HEIGHT - ARENA_MARGIN * 2 - 80);
+    } else if (side === 2) {
+      x = ARENA_MARGIN + 40 + Math.random() * (ARENA_WIDTH - ARENA_MARGIN * 2 - 80);
+      y = ARENA_HEIGHT - ARENA_MARGIN - 24;
+    } else {
+      x = ARENA_MARGIN + 24;
+      y = ARENA_MARGIN + 40 + Math.random() * (ARENA_HEIGHT - ARENA_MARGIN * 2 - 80);
+    }
+    return this.spawnPredator(kind, x, y);
+  }
+
+  public step(rawDt: number, input: InputState): void {
+    const dt = Math.min(Math.max(rawDt, 0), 0.05);
+
+    // Visual-only effects continue in real dt
+    this.trauma = Math.max(0, this.trauma - dt * 1.9);
+    this.shockwaveRingTimer = Math.max(0, this.shockwaveRingTimer - dt);
+    this.updateParticlesAndTexts(dt);
+
+    if (this.phase === 'title') {
+      this.titlePanTime += dt;
+      this.guideX = ARENA_WIDTH / 2 + Math.cos(this.titlePanTime * 0.45) * 140;
+      this.guideY = ARENA_HEIGHT / 2 + Math.sin(this.titlePanTime * 0.65) * 85;
+      this.updateAcorns(dt, false);
+      this.cameraX += (this.guideX - this.cameraX) * Math.min(1, dt * 4);
+      this.cameraY += (this.guideY - this.cameraY) * Math.min(1, dt * 4);
+      // Gentle idle patrol for title predators
+      for (let i = 0; i < this.predators.length; i++) {
+        const p = this.predators[i];
+        p.orbitAngle += dt * 0.7;
+        p.vx = Math.cos(p.orbitAngle) * 55;
+        p.vy = Math.sin(p.orbitAngle) * 55;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.facing = Math.atan2(p.vy, p.vx);
+        p.gaitPhase += dt * 6;
+      }
+      return;
+    }
+
+    if (this.phase !== 'playing') {
+      return;
+    }
+
+    if (this.defeatBeatTimer > 0) {
+      this.defeatBeatTimer -= dt;
+      if (this.defeatBeatTimer <= 0) {
+        this.finishRun('defeat');
+      }
+      return;
+    }
+
+    // Hitstop pauses gameplay simulation momentarily on heavy chomps/shockwaves
+    if (this.hitstopTimer > 0) {
+      this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
+      for (let i = 0; i < this.predators.length; i++) {
+        this.predators[i].flashTimer = Math.max(0, this.predators[i].flashTimer - dt);
+      }
+      return;
+    }
+
+    this.elapsedTime += dt;
+    this.dashCooldown = Math.max(0, this.dashCooldown - dt);
+    this.dashTimer = Math.max(0, this.dashTimer - dt);
+    this.shockwaveCooldown = Math.max(0, this.shockwaveCooldown - dt);
+
+    if (input.dashJustPressed) {
+      this.dashBufferTimer = 0.12;
+    } else {
+      this.dashBufferTimer = Math.max(0, this.dashBufferTimer - dt);
+    }
+
+    if (this.dashBufferTimer > 0 && this.dashCooldown <= 0 && this.dashTimer <= 0) {
+      this.triggerDash();
+    }
+
+    if (input.shockwaveJustPressed && this.shockwaveCooldown <= 0) {
+      this.triggerShockwave();
+    }
+
+    this.huddling = input.huddle;
+
+    // Guide steering (WASD/Arrows take priority, else pointer drag)
+    let moveX = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+    let moveY = (input.down ? 1 : 0) - (input.up ? 1 : 0);
+
+    if (moveX !== 0 || moveY !== 0) {
+      const len = Math.hypot(moveX, moveY) || 1;
+      moveX /= len;
+      moveY /= len;
+    } else if (input.pointerActive) {
+      const dx = input.pointerWorldX - this.guideX;
+      const dy = input.pointerWorldY - this.guideY;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 10) {
+        moveX = dx / dist;
+        moveY = dy / dist;
+      }
+    }
+
+    const baseSpeed = this.huddling ? 315 : 375;
+    const speed = this.dashTimer > 0 ? baseSpeed * 1.9 : baseSpeed;
+    this.guideX += moveX * speed * dt;
+    this.guideY += moveY * speed * dt;
+
+    const pushedGuide = resolveObstaclePush({ x: this.guideX, y: this.guideY }, 24, this.obstacles);
+    this.guideX = pushedGuide.x;
+    this.guideY = pushedGuide.y;
+
+    this.updateWaveAndSpawning(dt);
+    this.updateAcorns(dt, true);
+    this.updateStrayAcorns(dt);
+    this.updatePredators(dt);
+    this.updateGateAndOutcome(dt);
+
+    const centroid = this.getSwarmCentroid();
+    this.cameraX += (centroid.x - this.cameraX) * Math.min(1, dt * 6.5);
+    this.cameraY += (centroid.y - this.cameraY) * Math.min(1, dt * 6.5);
+  }
+
+  public triggerDash(): void {
+    this.dashTimer = 0.32;
+    this.dashCooldown = 2.0;
+    this.dashBufferTimer = 0;
+    for (let i = 0; i < this.acorns.length; i++) {
+      const a = this.acorns[i];
+      if (!a.alive || a.rescued) continue;
+      a.invulnTimer = Math.max(a.invulnTimer, 0.28);
+      a.scaleX = 1.24;
+      a.scaleY = 0.78;
+      if (i % 3 === 0) {
+        this.spawnParticle(
+          a.x,
+          a.y + 6,
+          (Math.random() - 0.5) * 70,
+          (Math.random() - 0.5) * 70,
+          5 + Math.random() * 4,
+          0.35,
+          '#d8c394',
+          'dust'
+        );
+      }
+    }
+    this.callbacks.onDash?.();
+  }
+
+  public triggerShockwave(): void {
+    const centroid = this.getSwarmCentroid();
+    this.shockwaveCooldown = 5.5;
+    this.shockwaveRingTimer = 0.38;
+    this.shockwaveRingX = centroid.x;
+    this.shockwaveRingY = centroid.y;
+    this.trauma = Math.min(1, this.trauma + 0.32);
+
+    const stunRadius = 210;
+    let stunnedAny = false;
+    for (let i = 0; i < this.predators.length; i++) {
+      const p = this.predators[i];
+      const dx = p.x - centroid.x;
+      const dy = p.y - centroid.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= stunRadius + p.radius) {
+        const nx = dist > 0.001 ? dx / dist : 1;
+        const ny = dist > 0.001 ? dy / dist : 0;
+        p.vx = nx * 360;
+        p.vy = ny * 360;
+        p.state = 'stunned';
+        p.stateTimer = 1.05;
+        p.hasToken = false;
+        p.flashTimer = 0.14;
+        stunnedAny = true;
+        this.spawnFloatingText(p.x, p.y - p.radius - 10, 'ひるんだ！', '#fde047');
+      }
+    }
+
+    if (stunnedAny) {
+      this.hitstopTimer = 0.04;
+    }
+
+    for (let i = 0; i < 18; i++) {
+      const ang = (i / 18) * Math.PI * 2;
+      this.spawnParticle(
+        centroid.x + Math.cos(ang) * 24,
+        centroid.y + Math.sin(ang) * 24,
+        Math.cos(ang) * 220,
+        Math.sin(ang) * 220,
+        6,
+        0.4,
+        '#fde047',
+        'leaf'
+      );
+    }
+    this.callbacks.onShockwave?.();
+  }
+
+  private updateWaveAndSpawning(dt: number): void {
+    if (this.elapsedTime < 20) {
+      this.wave = 1;
+    } else if (this.elapsedTime < 42) {
+      this.wave = 2;
+    } else {
+      this.wave = 3;
+    }
+
+    if (!this.gate.active && this.elapsedTime >= EXTRACTION_START_TIME) {
+      this.openSanctuaryGate();
+    }
+
+    const hardBonus = this.difficulty === 'hard' ? 2 : 0;
+    const maxPredators =
+      this.wave === 1 ? 5 + hardBonus : this.wave === 2 ? 8 + hardBonus : 11 + hardBonus;
+    const spawnInterval =
+      this.wave === 1 ? 4.8 : this.wave === 2 ? 3.5 : 2.8;
+
+    this.spawnTimer -= dt;
+    if (this.spawnTimer <= 0 && this.predators.length < maxPredators) {
+      this.spawnTimer = this.difficulty === 'hard' ? spawnInterval * 0.8 : spawnInterval;
+      const roll = Math.random();
+      let kind: PredatorKind = 'squirrel';
+      if (this.wave === 1) {
+        kind = roll < 0.7 ? 'squirrel' : 'boar';
+      } else if (this.wave === 2) {
+        if (roll < 0.42) kind = 'squirrel';
+        else if (roll < 0.72) kind = 'boar';
+        else if (roll < 0.92) kind = 'crow';
+        else kind = 'bear';
+      } else {
+        if (roll < 0.34) kind = 'squirrel';
+        else if (roll < 0.6) kind = 'boar';
+        else if (roll < 0.84) kind = 'crow';
+        else kind = 'bear';
+      }
+      this.spawnPredatorAtEdge(kind);
+    }
+
+    this.straySpawnTimer -= dt;
+    if (this.straySpawnTimer <= 0) {
+      this.straySpawnTimer = 7.5;
+      const activeStrays = this.strays.filter((s) => s.active).length;
+      if (activeStrays < 3) {
+        const sx = ARENA_MARGIN + 150 + Math.random() * (ARENA_WIDTH - ARENA_MARGIN * 2 - 300);
+        const sy = ARENA_MARGIN + 150 + Math.random() * (ARENA_HEIGHT - ARENA_MARGIN * 2 - 300);
+        const pushed = resolveObstaclePush({ x: sx, y: sy }, 28, this.obstacles);
+        this.strays.push({
+          id: this.nextEntityId++,
+          x: pushed.x,
+          y: pushed.y,
+          bobPhase: Math.random() * Math.PI * 2,
+          active: true,
+        });
+      }
+    }
+  }
+
+  private openSanctuaryGate(): void {
+    const centroid = this.getSwarmCentroid();
+    const corners: Vec2[] = [
+      { x: ARENA_MARGIN + 150, y: ARENA_MARGIN + 150 },
+      { x: ARENA_WIDTH - ARENA_MARGIN - 150, y: ARENA_MARGIN + 150 },
+      { x: ARENA_MARGIN + 150, y: ARENA_HEIGHT - ARENA_MARGIN - 150 },
+      { x: ARENA_WIDTH - ARENA_MARGIN - 150, y: ARENA_HEIGHT - ARENA_MARGIN - 150 },
+    ];
+    let bestCorner = corners[0];
+    let bestDist = -1;
+    for (const c of corners) {
+      const d = Math.hypot(c.x - centroid.x, c.y - centroid.y);
+      if (d > bestDist) {
+        bestDist = d;
+        bestCorner = c;
+      }
+    }
+    this.gate.active = true;
+    this.gate.x = bestCorner.x;
+    this.gate.y = bestCorner.y;
+    this.gate.openProgress = 0;
+    this.spawnFloatingText(centroid.x, centroid.y - 45, '脱出の巣穴が出現！', '#34d399');
+    this.callbacks.onGateOpen?.();
+  }
+
+  private updateAcorns(dt: number, allowGateRescue: boolean): void {
+    // Re-index alive acorns cleanly so formation stays compact without holes
+    let slot = 0;
+    const aliveList: Acorn[] = [];
+    for (let i = 0; i < this.acorns.length; i++) {
+      const a = this.acorns[i];
+      if (a.alive && !a.rescued) {
+        a.slotIndex = slot++;
+        aliveList.push(a);
+      }
+    }
+    const totalAlive = aliveList.length;
+
+    for (let i = 0; i < aliveList.length; i++) {
+      const a = aliveList[i];
+      a.invulnTimer = Math.max(0, a.invulnTimer - dt);
+      a.scaleX += (1 - a.scaleX) * Math.min(1, dt * 12);
+      a.scaleY += (1 - a.scaleY) * Math.min(1, dt * 12);
+
+      const offset = computeFormationOffset(a.slotIndex, totalAlive, this.huddling);
+      const targetX = this.guideX + offset.x;
+      const targetY = this.guideY + offset.y;
+
+      const dx = targetX - a.x;
+      const dy = targetY - a.y;
+      const dist = Math.hypot(dx, dy);
+
+      // Spring-damper attraction toward deterministic formation slot
+      const desiredSpeed = Math.min(this.dashTimer > 0 ? 780 : 540, dist * 7.2);
+      const desiredVx = dist > 0.5 ? (dx / dist) * desiredSpeed : 0;
+      const desiredVy = dist > 0.5 ? (dy / dist) * desiredSpeed : 0;
+
+      const accel = Math.min(1, dt * 13);
+      a.vx += (desiredVx - a.vx) * accel;
+      a.vy += (desiredVy - a.vy) * accel;
+
+      // Mild local separation so acorns don't stack on top of each other
+      for (let j = i + 1; j < aliveList.length; j++) {
+        const b = aliveList[j];
+        const sdx = a.x - b.x;
+        const sdy = a.y - b.y;
+        const minSep = this.huddling ? 15 : 21;
+        const dSq = sdx * sdx + sdy * sdy;
+        if (dSq > 0.001 && dSq < minSep * minSep) {
+          const d = Math.sqrt(dSq);
+          const push = ((minSep - d) / minSep) * 180 * dt;
+          const nx = sdx / d;
+          const ny = sdy / d;
+          a.vx += nx * push;
+          a.vy += ny * push;
+          b.vx -= nx * push;
+          b.vy -= ny * push;
+        }
+      }
+
+      a.x += a.vx * dt;
+      a.y += a.vy * dt;
+
+      const movedDist = Math.hypot(a.vx, a.vy) * dt;
+      a.gaitPhase += movedDist * 0.16;
+
+      const resolved = resolveObstaclePush({ x: a.x, y: a.y }, a.radius, this.obstacles);
+      a.x = resolved.x;
+      a.y = resolved.y;
+
+      if (allowGateRescue && this.gate.active) {
+        const gd = Math.hypot(a.x - this.gate.x, a.y - this.gate.y);
+        if (gd <= this.gate.radius) {
+          a.rescued = true;
+          a.alive = false;
+          this.rescuedAcorns++;
+          this.spawnFloatingText(a.x, a.y - 16, '脱出!', '#34d399');
+          for (let k = 0; k < 5; k++) {
+            this.spawnParticle(
+              a.x,
+              a.y,
+              (Math.random() - 0.5) * 110,
+              -40 - Math.random() * 80,
+              4.5,
+              0.45,
+              '#6ee7b7',
+              'spark'
+            );
+          }
+          this.callbacks.onRescue?.();
+        }
+      }
+    }
+  }
+
+  private updateStrayAcorns(dt: number): void {
+    const aliveList = this.getAliveAcorns();
+    for (let i = 0; i < this.strays.length; i++) {
+      const s = this.strays[i];
+      if (!s.active) continue;
+      s.bobPhase += dt * 4;
+      for (let j = 0; j < aliveList.length; j++) {
+        const a = aliveList[j];
+        if (Math.hypot(a.x - s.x, a.y - s.y) < 32) {
+          s.active = false;
+          const newIndex = aliveList.length;
+          this.acorns.push({
+            id: this.nextEntityId++,
+            x: s.x,
+            y: s.y,
+            vx: 0,
+            vy: 0,
+            radius: 10.5,
+            slotIndex: newIndex,
+            gaitPhase: 0,
+            scaleX: 1.3,
+            scaleY: 0.75,
+            invulnTimer: 0.5,
+            alive: true,
+            rescued: false,
+            seed: Math.random(),
+          });
+          this.spawnFloatingText(s.x, s.y - 20, '+1 仲間!', '#fde047');
+          for (let k = 0; k < 7; k++) {
+            this.spawnParticle(
+              s.x,
+              s.y,
+              (Math.random() - 0.5) * 130,
+              (Math.random() - 0.5) * 130,
+              5,
+              0.45,
+              '#fbbf24',
+              'spark'
+            );
+          }
+          this.callbacks.onRescue?.();
+          break;
+        }
+      }
+    }
+  }
+
+  private findNearestAliveAcorn(x: number, y: number, aliveList: Acorn[]): Acorn | null {
+    let nearest: Acorn | null = null;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < aliveList.length; i++) {
+      const a = aliveList[i];
+      const dx = a.x - x;
+      const dy = a.y - y;
+      const dSq = dx * dx + dy * dy;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        nearest = a;
+      }
+    }
+    return nearest;
+  }
+
+  private tryEatAcornsInRadius(x: number, y: number, radius: number, maxEat: number): number {
+    let eaten = 0;
+    for (let i = 0; i < this.acorns.length; i++) {
+      if (eaten >= maxEat) break;
+      const a = this.acorns[i];
+      if (!a.alive || a.rescued || a.invulnTimer > 0) continue;
+      const dist = Math.hypot(a.x - x, a.y - y);
+      if (dist <= radius + a.radius) {
+        a.alive = false;
+        eaten++;
+        this.eatenAcorns++;
+        this.spawnFloatingText(a.x, a.y - 12, 'パクッ!', '#fb7185');
+        for (let k = 0; k < 12; k++) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 60 + Math.random() * 140;
+          this.spawnParticle(
+            a.x,
+            a.y,
+            Math.cos(ang) * spd,
+            Math.sin(ang) * spd,
+            4 + Math.random() * 3,
+            0.45,
+            k % 2 === 0 ? '#a16207' : '#d97706',
+            'shell'
+          );
+        }
+      }
+    }
+    if (eaten > 0) {
+      this.hitstopTimer = 0.035;
+      this.trauma = Math.min(1, this.trauma + 0.25);
+      this.callbacks.onChomp?.();
+    }
+    return eaten;
+  }
+
+  private updatePredators(dt: number): void {
+    const aliveList = this.getAliveAcorns();
+    const centroid = this.getSwarmCentroid();
+    const speedScale = this.difficulty === 'hard' ? 1.15 : 1.0;
+
+    for (let i = 0; i < this.predators.length; i++) {
+      const p = this.predators[i];
+      p.flashTimer = Math.max(0, p.flashTimer - dt);
+      p.scaleX += (1 - p.scaleX) * Math.min(1, dt * 10);
+      p.scaleY += (1 - p.scaleY) * Math.min(1, dt * 10);
+
+      if (p.state === 'stunned') {
+        p.stateTimer -= dt;
+        p.vx *= Math.pow(0.06, dt);
+        p.vy *= Math.pow(0.06, dt);
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        const resolved = resolveObstaclePush({ x: p.x, y: p.y }, p.radius, this.obstacles);
+        p.x = resolved.x;
+        p.y = resolved.y;
+        if (p.stateTimer <= 0) {
+          p.state = 'hunt';
+        }
+        continue;
+      }
+
+      if (p.state === 'chew') {
+        p.stateTimer -= dt;
+        p.vx *= Math.pow(0.04, dt);
+        p.vy *= Math.pow(0.04, dt);
+        p.gaitPhase += dt * 18;
+        if (p.stateTimer <= 0) {
+          p.state = 'hunt';
+        }
+        continue;
+      }
+
+      if (aliveList.length === 0) {
+        p.vx *= Math.pow(0.1, dt);
+        p.vy *= Math.pow(0.1, dt);
+        continue;
+      }
+
+      if (p.kind === 'squirrel') {
+        this.updateSquirrel(p, dt, aliveList, speedScale);
+      } else if (p.kind === 'boar') {
+        this.updateBoar(p, dt, aliveList, centroid, speedScale);
+      } else if (p.kind === 'crow') {
+        this.updateCrow(p, dt, aliveList, centroid, speedScale);
+      } else {
+        this.updateBear(p, dt, centroid, speedScale);
+      }
+    }
+  }
+
+  private updateSquirrel(p: Predator, dt: number, aliveList: Acorn[], speedScale: number): void {
+    const target = this.findNearestAliveAcorn(p.x, p.y, aliveList);
+    if (!target) return;
+
+    if (p.state === 'hunt') {
+      const dx = target.x - p.x;
+      const dy = target.y - p.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const spd = 235 * speedScale;
+      p.vx = (dx / dist) * spd;
+      p.vy = (dy / dist) * spd;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.facing = Math.atan2(p.vy, p.vx);
+      p.gaitPhase += Math.hypot(p.vx, p.vy) * dt * 0.08;
+      const res = resolveObstaclePush({ x: p.x, y: p.y }, p.radius, this.obstacles);
+      p.x = res.x;
+      p.y = res.y;
+
+      if (dist <= 95 && this.getActiveAttackTokenCount() < this.getMaxAttackTokens()) {
+        p.state = 'windup';
+        p.stateTimer = 0.34;
+        p.hasToken = true;
+        p.targetX = target.x;
+        p.targetY = target.y;
+        p.dirX = dx / dist;
+        p.dirY = dy / dist;
+        p.scaleX = 1.18;
+        p.scaleY = 0.82;
+        this.callbacks.onTelegraph?.();
+      }
+    } else if (p.state === 'windup') {
+      p.stateTimer -= dt;
+      p.vx = 0;
+      p.vy = 0;
+      if (p.stateTimer <= 0) {
+        p.state = 'attack';
+        p.stateTimer = 0.28;
+        p.vx = p.dirX * 520 * speedScale;
+        p.vy = p.dirY * 520 * speedScale;
+        p.scaleX = 1.25;
+        p.scaleY = 0.78;
+      }
+    } else if (p.state === 'attack') {
+      p.stateTimer -= dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      const res = resolveObstaclePush({ x: p.x, y: p.y }, p.radius, this.obstacles);
+      p.x = res.x;
+      p.y = res.y;
+      const ate = this.tryEatAcornsInRadius(p.x, p.y, p.radius + 8, 2);
+      if (ate > 0) {
+        p.eatenCount += ate;
+        p.hasToken = false;
+        p.state = 'chew';
+        p.stateTimer = 0.95;
+      } else if (p.stateTimer <= 0) {
+        p.hasToken = false;
+        p.state = 'hunt';
+      }
+    }
+  }
+
+  private updateBoar(
+    p: Predator,
+    dt: number,
+    _aliveList: Acorn[],
+    centroid: Vec2,
+    speedScale: number
+  ): void {
+    const dx = centroid.x - p.x;
+    const dy = centroid.y - p.y;
+    const dist = Math.hypot(dx, dy) || 1;
+
+    if (p.state === 'hunt') {
+      const spd = 165 * speedScale;
+      p.vx = (dx / dist) * spd;
+      p.vy = (dy / dist) * spd;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.facing = Math.atan2(p.vy, p.vx);
+      p.gaitPhase += Math.hypot(p.vx, p.vy) * dt * 0.07;
+      const res = resolveObstaclePush({ x: p.x, y: p.y }, p.radius, this.obstacles);
+      p.x = res.x;
+      p.y = res.y;
+
+      if (dist <= 390 && this.getActiveAttackTokenCount() < this.getMaxAttackTokens()) {
+        p.state = 'windup';
+        p.stateTimer = 0.72;
+        p.hasToken = true;
+        p.dirX = dx / dist;
+        p.dirY = dy / dist;
+        p.facing = Math.atan2(p.dirY, p.dirX);
+        p.targetX = p.x + p.dirX * 480;
+        p.targetY = p.y + p.dirY * 480;
+        this.callbacks.onTelegraph?.();
+      }
+    } else if (p.state === 'windup') {
+      p.stateTimer -= dt;
+      p.vx = 0;
+      p.vy = 0;
+      if (Math.random() < 0.35) {
+        this.spawnParticle(
+          p.x - p.dirX * 18,
+          p.y - p.dirY * 18,
+          -p.dirX * 70 + (Math.random() - 0.5) * 40,
+          -p.dirY * 70 + (Math.random() - 0.5) * 40,
+          5,
+          0.3,
+          '#b49a74',
+          'dust'
+        );
+      }
+      if (p.stateTimer <= 0) {
+        p.state = 'attack';
+        p.stateTimer = 0.65;
+        p.vx = p.dirX * 740 * speedScale;
+        p.vy = p.dirY * 740 * speedScale;
+      }
+    } else if (p.state === 'attack') {
+      p.stateTimer -= dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.gaitPhase += 28 * dt;
+      const ate = this.tryEatAcornsInRadius(p.x, p.y, p.radius + 6, 4);
+      if (ate > 0) {
+        p.eatenCount += ate;
+      }
+      const res = resolveObstaclePush({ x: p.x, y: p.y }, p.radius, this.obstacles);
+      p.x = res.x;
+      p.y = res.y;
+      if (res.hit) {
+        // Crashed into rock/wall -> dizzy stun!
+        p.hasToken = false;
+        p.state = 'stunned';
+        p.stateTimer = 1.15;
+        this.trauma = Math.min(1, this.trauma + 0.18);
+        this.spawnFloatingText(p.x, p.y - 32, 'ゴツン！', '#fca5a5');
+      } else if (p.stateTimer <= 0) {
+        p.hasToken = false;
+        p.state = 'chew';
+        p.stateTimer = 0.6;
+      }
+    }
+  }
+
+  private updateCrow(
+    p: Predator,
+    dt: number,
+    aliveList: Acorn[],
+    centroid: Vec2,
+    speedScale: number
+  ): void {
+    if (p.state === 'hunt') {
+      p.orbitAngle += dt * 1.35 * speedScale;
+      const orbitR = 230;
+      const desiredX = centroid.x + Math.cos(p.orbitAngle) * orbitR;
+      const desiredY = centroid.y + Math.sin(p.orbitAngle) * orbitR;
+      const dx = desiredX - p.x;
+      const dy = desiredY - p.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const spd = 275 * speedScale;
+      p.vx = (dx / d) * Math.min(spd, d * 4);
+      p.vy = (dy / d) * Math.min(spd, d * 4);
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.facing = Math.atan2(p.vy, p.vx);
+      p.gaitPhase += dt * 11;
+
+      if (Math.hypot(p.x - centroid.x, p.y - centroid.y) < 320 && this.getActiveAttackTokenCount() < this.getMaxAttackTokens()) {
+        const target = this.findNearestAliveAcorn(p.x, p.y, aliveList);
+        if (target) {
+          p.state = 'windup';
+          p.stateTimer = 0.78;
+          p.hasToken = true;
+          p.targetX = target.x;
+          p.targetY = target.y;
+          this.callbacks.onTelegraph?.();
+        }
+      }
+    } else if (p.state === 'windup') {
+      p.stateTimer -= dt;
+      const dx = p.targetX - p.x;
+      const dy = p.targetY - p.y;
+      p.x += dx * Math.min(1, dt * 2.2);
+      p.y += dy * Math.min(1, dt * 2.2);
+      p.facing = Math.atan2(dy, dx);
+      p.gaitPhase += dt * 16;
+      if (p.stateTimer <= 0) {
+        p.state = 'attack';
+        p.stateTimer = 0.22;
+      }
+    } else if (p.state === 'attack') {
+      p.stateTimer -= dt;
+      p.x += (p.targetX - p.x) * Math.min(1, dt * 18);
+      p.y += (p.targetY - p.y) * Math.min(1, dt * 18);
+      if (p.stateTimer <= 0.12) {
+        const ate = this.tryEatAcornsInRadius(p.targetX, p.targetY, 44, 2);
+        if (ate > 0) {
+          p.eatenCount += ate;
+          p.hasToken = false;
+          p.state = 'chew';
+          p.stateTimer = 0.85;
+          return;
+        }
+      }
+      if (p.stateTimer <= 0) {
+        p.hasToken = false;
+        p.state = 'hunt';
+      }
+    }
+  }
+
+  private updateBear(p: Predator, dt: number, centroid: Vec2, speedScale: number): void {
+    const dx = centroid.x - p.x;
+    const dy = centroid.y - p.y;
+    const dist = Math.hypot(dx, dy) || 1;
+
+    if (p.state === 'hunt') {
+      const spd = 138 * speedScale;
+      p.vx = (dx / dist) * spd;
+      p.vy = (dy / dist) * spd;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.facing = Math.atan2(p.vy, p.vx);
+      p.gaitPhase += Math.hypot(p.vx, p.vy) * dt * 0.05;
+      const res = resolveObstaclePush({ x: p.x, y: p.y }, p.radius, this.obstacles);
+      p.x = res.x;
+      p.y = res.y;
+
+      if (dist <= 135 && this.getActiveAttackTokenCount() < this.getMaxAttackTokens()) {
+        p.state = 'windup';
+        p.stateTimer = 0.65;
+        p.hasToken = true;
+        p.dirX = dx / dist;
+        p.dirY = dy / dist;
+        p.facing = Math.atan2(p.dirY, p.dirX);
+        p.targetX = p.x + p.dirX * 65;
+        p.targetY = p.y + p.dirY * 65;
+        p.scaleX = 0.9;
+        p.scaleY = 1.15;
+        this.callbacks.onTelegraph?.();
+      }
+    } else if (p.state === 'windup') {
+      p.stateTimer -= dt;
+      p.vx = 0;
+      p.vy = 0;
+      if (p.stateTimer <= 0) {
+        p.state = 'attack';
+        p.stateTimer = 0.25;
+        p.scaleX = 1.25;
+        p.scaleY = 0.8;
+        const ate = this.tryEatAcornsInRadius(p.targetX, p.targetY, 72, 4);
+        if (ate > 0) {
+          p.eatenCount += ate;
+        }
+        this.trauma = Math.min(1, this.trauma + 0.2);
+      }
+    } else if (p.state === 'attack') {
+      p.stateTimer -= dt;
+      if (p.stateTimer <= 0) {
+        p.hasToken = false;
+        p.state = 'chew';
+        p.stateTimer = 0.85;
+      }
+    }
+  }
+
+  private updateGateAndOutcome(dt: number): void {
+    const aliveCount = this.getAliveAcorns().length;
+
+    if (this.gate.active) {
+      this.gate.openProgress = Math.min(1, this.gate.openProgress + dt * 1.8);
+      this.extractionTimeLeft = Math.max(0, this.extractionTimeLeft - dt);
+
+      if (aliveCount === 0) {
+        if (this.rescuedAcorns > 0) {
+          this.finishRun('victory');
+        } else {
+          this.defeatBeatTimer = 0.45;
+        }
+        return;
+      }
+
+      if (this.extractionTimeLeft <= 0) {
+        if (this.rescuedAcorns > 0 || aliveCount > 0) {
+          // Any remaining acorns near the end still count if rescued > 0, or victory if any survived!
+          this.rescuedAcorns += aliveCount;
+          this.finishRun('victory');
+        } else {
+          this.defeatBeatTimer = 0.45;
+        }
+      }
+    } else if (aliveCount === 0) {
+      this.defeatBeatTimer = 0.45;
+    }
+  }
+
+  public finishRun(outcome: GameOutcome): void {
+    this.phase = 'gameover';
+    this.outcome = outcome;
+    const aliveCount = this.getAliveAcorns().length;
+    const { score } = computeScoreAndRank(
+      aliveCount,
+      this.rescuedAcorns,
+      this.elapsedTime,
+      outcome,
+      this.difficulty
+    );
+    if (score > this.bestScore) {
+      this.bestScore = score;
+    }
+    if (outcome === 'victory') {
+      this.callbacks.onVictory?.();
+    } else {
+      this.callbacks.onDefeat?.();
+    }
+  }
+
+  private updateParticlesAndTexts(dt: number): void {
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      const p = this.particles[i];
+      if (!p.active) continue;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.active = false;
+        continue;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= Math.pow(0.25, dt);
+      p.vy *= Math.pow(0.25, dt);
+    }
+
+    for (let i = 0; i < MAX_FLOATING_TEXTS; i++) {
+      const ft = this.floatingTexts[i];
+      if (!ft.active) continue;
+      ft.life -= dt;
+      if (ft.life <= 0) {
+        ft.active = false;
+        continue;
+      }
+      ft.y += ft.vy * dt;
+    }
+  }
+
+  public getHudSnapshot(): HudSnapshot {
+    const aliveAcorns = this.getAliveAcorns().length;
+    const { score, rank } = computeScoreAndRank(
+      aliveAcorns,
+      this.rescuedAcorns,
+      this.elapsedTime,
+      this.outcome,
+      this.difficulty
+    );
+    return {
+      phase: this.phase,
+      outcome: this.outcome,
+      difficulty: this.difficulty,
+      aliveAcorns,
+      rescuedAcorns: this.rescuedAcorns,
+      initialAcorns: INITIAL_ACORN_COUNT,
+      eatenAcorns: this.eatenAcorns,
+      elapsedTime: this.elapsedTime,
+      extractionTimeLeft: this.extractionTimeLeft,
+      wave: this.wave,
+      extractionActive: this.gate.active,
+      dashReadyRatio: Math.max(0, Math.min(1, 1 - this.dashCooldown / 2.0)),
+      shockwaveReadyRatio: Math.max(0, Math.min(1, 1 - this.shockwaveCooldown / 5.5)),
+      huddling: this.huddling,
+      predatorCount: this.predators.length,
+      score,
+      bestScore: this.bestScore,
+      rank,
+    };
+  }
+}

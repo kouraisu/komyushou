@@ -1,0 +1,6 @@
+{
+  "name": "どんぐりパニック！ 〜森の逃走劇〜",
+  "description": "たくさんのどんぐりをまとめて動かし、次々と襲いかかる森の捕食者たちから1匹でも多く逃げ切るサバイバルアクションゲーム。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,861 @@
+import { GameSimulation } from './engine';
+import {
+  ARENA_HEIGHT,
+  ARENA_MARGIN,
+  ARENA_WIDTH,
+  Acorn,
+  Obstacle,
+  Predator,
+} from './types';
+
+interface FloorDetail {
+  x: number;
+  y: number;
+  r: number;
+  kind: 'moss' | 'leaf' | 'pebble';
+  rot: number;
+  hue: string;
+}
+
+const FLOOR_DETAILS: FloorDetail[] = (() => {
+  const list: FloorDetail[] = [];
+  let seed = 1337;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (let i = 0; i < 140; i++) {
+    const kindRoll = rand();
+    const kind: FloorDetail['kind'] =
+      kindRoll < 0.45 ? 'moss' : kindRoll < 0.8 ? 'leaf' : 'pebble';
+    list.push({
+      x: ARENA_MARGIN + rand() * (ARENA_WIDTH - ARENA_MARGIN * 2),
+      y: ARENA_MARGIN + rand() * (ARENA_HEIGHT - ARENA_MARGIN * 2),
+      r: kind === 'moss' ? 28 + rand() * 44 : 5 + rand() * 7,
+      kind,
+      rot: rand() * Math.PI * 2,
+      hue:
+        kind === 'moss'
+          ? rand() > 0.5
+            ? 'rgba(56, 94, 48, 0.36)'
+            : 'rgba(38, 68, 34, 0.32)'
+          : kind === 'leaf'
+          ? rand() > 0.5
+            ? 'rgba(180, 114, 44, 0.45)'
+            : 'rgba(148, 92, 38, 0.4)'
+          : 'rgba(105, 108, 98, 0.38)',
+    });
+  }
+  return list;
+})();
+
+let cachedArenaCanvas: HTMLCanvasElement | null = null;
+
+function getStaticArenaCanvas(): HTMLCanvasElement {
+  if (cachedArenaCanvas) return cachedArenaCanvas;
+  const off = document.createElement('canvas');
+  off.width = ARENA_WIDTH;
+  off.height = ARENA_HEIGHT;
+  const octx = off.getContext('2d');
+  if (!octx) return off;
+
+  // Arena forest floor
+  octx.fillStyle = '#2d472b';
+  octx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+
+  // Sun-dappled warm clearing center glow
+  const gladeGrad = octx.createRadialGradient(
+    ARENA_WIDTH / 2,
+    ARENA_HEIGHT / 2,
+    120,
+    ARENA_WIDTH / 2,
+    ARENA_HEIGHT / 2,
+    980
+  );
+  gladeGrad.addColorStop(0, 'rgba(154, 184, 88, 0.22)');
+  gladeGrad.addColorStop(0.6, 'rgba(84, 118, 56, 0.08)');
+  gladeGrad.addColorStop(1, 'rgba(18, 30, 18, 0.36)');
+  octx.fillStyle = gladeGrad;
+  octx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+
+  // Subtle floor details (moss patches, fallen autumn leaves, pebbles)
+  for (let i = 0; i < FLOOR_DETAILS.length; i++) {
+    const d = FLOOR_DETAILS[i];
+    octx.save();
+    octx.translate(d.x, d.y);
+    octx.rotate(d.rot);
+    octx.fillStyle = d.hue;
+    if (d.kind === 'moss') {
+      octx.beginPath();
+      octx.ellipse(0, 0, d.r, d.r * 0.7, 0, 0, Math.PI * 2);
+      octx.fill();
+    } else if (d.kind === 'leaf') {
+      octx.beginPath();
+      octx.ellipse(0, 0, d.r, d.r * 0.46, 0, 0, Math.PI * 2);
+      octx.fill();
+    } else {
+      octx.beginPath();
+      octx.arc(0, 0, d.r * 0.6, 0, Math.PI * 2);
+      octx.fill();
+    }
+    octx.restore();
+  }
+
+  // Forest perimeter border trees & mossy hedge
+  drawArenaBorder(octx);
+
+  cachedArenaCanvas = off;
+  return off;
+}
+
+export function renderSimulation(
+  ctx: CanvasRenderingContext2D,
+  sim: GameSimulation,
+  viewportW: number,
+  viewportH: number,
+  nowSec: number
+): void {
+  ctx.save();
+
+  // Outer forest frame background
+  ctx.fillStyle = '#1b2b1b';
+  ctx.fillRect(0, 0, viewportW, viewportH);
+
+  // Camera shake from trauma^2
+  const shakeMag = sim.trauma * sim.trauma * 14;
+  const shakeX = shakeMag > 0.1 ? (Math.random() - 0.5) * 2 * shakeMag : 0;
+  const shakeY = shakeMag > 0.1 ? (Math.random() - 0.5) * 2 * shakeMag : 0;
+
+  const camLeft = sim.cameraX - viewportW / 2 + shakeX;
+  const camTop = sim.cameraY - viewportH / 2 + shakeY;
+
+  ctx.translate(-camLeft, -camTop);
+
+  // Draw only the visible slice of the cached static forest floor
+  const sx = Math.max(0, Math.floor(camLeft));
+  const sy = Math.max(0, Math.floor(camTop));
+  const sw = Math.min(ARENA_WIDTH - sx, Math.ceil(viewportW + 4));
+  const sh = Math.min(ARENA_HEIGHT - sy, Math.ceil(viewportH + 4));
+  if (sw > 0 && sh > 0) {
+    ctx.drawImage(getStaticArenaCanvas(), sx, sy, sw, sh, sx, sy, sw, sh);
+  }
+
+  // Sanctuary Gate (when active)
+  if (sim.gate.active) {
+    drawSanctuaryGate(ctx, sim.gate.x, sim.gate.y, sim.gate.radius, sim.gate.openProgress, nowSec);
+  }
+
+  // Swarm Guide Ring on ground
+  if (sim.phase === 'playing' || sim.phase === 'paused') {
+    drawGuideRing(ctx, sim, nowSec);
+  }
+
+  // Shockwave expanding ring
+  if (sim.shockwaveRingTimer > 0) {
+    const progress = 1 - sim.shockwaveRingTimer / 0.38;
+    const ringR = 25 + progress * 195;
+    ctx.save();
+    ctx.strokeStyle = `rgba(253, 224, 71, ${(1 - progress) * 0.85})`;
+    ctx.lineWidth = 6 * (1 - progress) + 2;
+    ctx.beginPath();
+    ctx.arc(sim.shockwaveRingX, sim.shockwaveRingY, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Predator telegraphs on ground (drawn under actors for high readability)
+  for (let i = 0; i < sim.predators.length; i++) {
+    drawPredatorTelegraph(ctx, sim.predators[i], nowSec);
+  }
+
+  // Stray collectible acorns
+  for (let i = 0; i < sim.strays.length; i++) {
+    const s = sim.strays[i];
+    if (!s.active) continue;
+    drawStrayAcorn(ctx, s.x, s.y, s.bobPhase);
+  }
+
+  // Obstacles (rocks & fallen logs)
+  for (let i = 0; i < sim.obstacles.length; i++) {
+    drawObstacle(ctx, sim.obstacles[i]);
+  }
+
+  // Alive Acorns (sorted gently by Y for depth)
+  const aliveAcorns = sim.getAliveAcorns().sort((a, b) => a.y - b.y);
+  for (let i = 0; i < aliveAcorns.length; i++) {
+    drawAcorn(ctx, aliveAcorns[i], sim.dashTimer > 0);
+  }
+
+  // Ground predators (non-flying)
+  for (let i = 0; i < sim.predators.length; i++) {
+    const p = sim.predators[i];
+    if (p.kind !== 'crow') {
+      drawPredator(ctx, p, nowSec);
+    }
+  }
+
+  // Flying crows drawn above acorns/obstacles
+  for (let i = 0; i < sim.predators.length; i++) {
+    const p = sim.predators[i];
+    if (p.kind === 'crow') {
+      drawPredator(ctx, p, nowSec);
+    }
+  }
+
+  // Pooled particles
+  for (let i = 0; i < sim.particles.length; i++) {
+    const pt = sim.particles[i];
+    if (!pt.active) continue;
+    const alpha = Math.max(0, pt.life / pt.maxLife);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = pt.color;
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, pt.size * (0.4 + 0.6 * alpha), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Floating texts
+  ctx.save();
+  ctx.font = '800 16px "M PLUS Rounded 1c", sans-serif';
+  ctx.textAlign = 'center';
+  for (let i = 0; i < sim.floatingTexts.length; i++) {
+    const ft = sim.floatingTexts[i];
+    if (!ft.active) continue;
+    const alpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
+    ctx.globalAlpha = alpha;
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#1c1610';
+    ctx.strokeText(ft.text, ft.x, ft.y);
+    ctx.fillStyle = ft.color;
+    ctx.fillText(ft.text, ft.x, ft.y);
+  }
+  ctx.restore();
+
+  ctx.restore();
+
+  // Off-screen Sanctuary Gate directional indicator in screen space
+  if (sim.phase === 'playing' && sim.gate.active) {
+    const screenX = sim.gate.x - camLeft;
+    const screenY = sim.gate.y - camTop;
+    if (screenX < 40 || screenX > viewportW - 40 || screenY < 40 || screenY > viewportH - 40) {
+      drawOffscreenGateIndicator(ctx, viewportW, viewportH, screenX, screenY, nowSec);
+    }
+  }
+}
+
+function drawArenaBorder(ctx: CanvasRenderingContext2D): void {
+  ctx.save();
+  ctx.fillStyle = '#182819';
+  // Top, Bottom, Left, Right dark woodland rim
+  ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_MARGIN);
+  ctx.fillRect(0, ARENA_HEIGHT - ARENA_MARGIN, ARENA_WIDTH, ARENA_MARGIN);
+  ctx.fillRect(0, 0, ARENA_MARGIN, ARENA_HEIGHT);
+  ctx.fillRect(ARENA_WIDTH - ARENA_MARGIN, 0, ARENA_MARGIN, ARENA_HEIGHT);
+
+  ctx.strokeStyle = '#4c6d3f';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(
+    ARENA_MARGIN,
+    ARENA_MARGIN,
+    ARENA_WIDTH - ARENA_MARGIN * 2,
+    ARENA_HEIGHT - ARENA_MARGIN * 2
+  );
+
+  // Scalloped tree canopy silhouettes along the rim
+  ctx.fillStyle = '#203620';
+  const step = 110;
+  for (let x = ARENA_MARGIN; x <= ARENA_WIDTH - ARENA_MARGIN; x += step) {
+    ctx.beginPath();
+    ctx.arc(x, ARENA_MARGIN - 24, 48, 0, Math.PI * 2);
+    ctx.arc(x + 30, ARENA_HEIGHT - ARENA_MARGIN + 24, 52, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (let y = ARENA_MARGIN; y <= ARENA_HEIGHT - ARENA_MARGIN; y += step) {
+    ctx.beginPath();
+    ctx.arc(ARENA_MARGIN - 24, y, 48, 0, Math.PI * 2);
+    ctx.arc(ARENA_WIDTH - ARENA_MARGIN + 24, y + 30, 52, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawGuideRing(ctx: CanvasRenderingContext2D, sim: GameSimulation, nowSec: number): void {
+  const aliveCount = sim.getAliveAcorns().length;
+  const approxR = sim.huddling
+    ? Math.max(30, 17 * Math.sqrt(Math.max(1, aliveCount)))
+    : Math.max(44, 26 * Math.sqrt(Math.max(1, aliveCount)));
+
+  ctx.save();
+  ctx.translate(sim.guideX, sim.guideY);
+
+  ctx.strokeStyle = sim.huddling
+    ? 'rgba(251, 191, 36, 0.68)'
+    : 'rgba(244, 238, 214, 0.36)';
+  ctx.lineWidth = sim.huddling ? 3 : 2;
+  ctx.setLineDash(sim.huddling ? [8, 6] : [10, 10]);
+  ctx.lineDashOffset = -nowSec * 28;
+  ctx.beginPath();
+  ctx.arc(0, 0, approxR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Center beacon pip
+  ctx.setLineDash([]);
+  ctx.fillStyle = sim.huddling ? 'rgba(251, 191, 36, 0.85)' : 'rgba(254, 243, 199, 0.65)';
+  ctx.beginPath();
+  ctx.arc(0, 0, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawSanctuaryGate(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  openProgress: number,
+  nowSec: number
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  const pulse = 1 + Math.sin(nowSec * 5) * 0.05;
+  const r = radius * (0.4 + 0.6 * openProgress) * pulse;
+
+  const glow = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, r * 1.45);
+  glow.addColorStop(0, 'rgba(52, 211, 153, 0.55)');
+  glow.addColorStop(0.65, 'rgba(16, 185, 129, 0.25)');
+  glow.addColorStop(1, 'rgba(16, 185, 129, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 1.45, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Ancient hollow oak ring
+  ctx.fillStyle = '#4a3525';
+  ctx.strokeStyle = '#1c1610';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Safe emerald sanctuary interior
+  ctx.fillStyle = '#064e3b';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = '#6ee7b7';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([12, 8]);
+  ctx.lineDashOffset = -nowSec * 36;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.setLineDash([]);
+  ctx.font = '900 18px "M PLUS Rounded 1c", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#052e16';
+  ctx.strokeText('脱出の巣穴', 0, -r - 12);
+  ctx.fillStyle = '#6ee7b7';
+  ctx.fillText('脱出の巣穴', 0, -r - 12);
+  ctx.restore();
+}
+
+function drawOffscreenGateIndicator(
+  ctx: CanvasRenderingContext2D,
+  viewportW: number,
+  viewportH: number,
+  screenX: number,
+  screenY: number,
+  nowSec: number
+): void {
+  const cx = viewportW / 2;
+  const cy = viewportH / 2;
+  const angle = Math.atan2(screenY - cy, screenX - cx);
+  const pad = 74;
+  const maxX = viewportW / 2 - pad;
+  const maxY = viewportH / 2 - pad;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const scale = Math.min(
+    cos !== 0 ? Math.abs(maxX / cos) : Infinity,
+    sin !== 0 ? Math.abs(maxY / sin) : Infinity
+  );
+  const ix = cx + cos * scale;
+  const iy = cy + sin * scale;
+
+  ctx.save();
+  ctx.translate(ix, iy);
+  const bounce = Math.sin(nowSec * 7) * 4;
+  ctx.rotate(angle);
+  ctx.translate(bounce, 0);
+
+  ctx.fillStyle = '#10b981';
+  ctx.strokeStyle = '#052e16';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(18, 0);
+  ctx.lineTo(-10, -13);
+  ctx.lineTo(-4, 0);
+  ctx.lineTo(-10, 13);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.rotate(-angle);
+  ctx.font = '800 13px "M PLUS Rounded 1c", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#052e16';
+  ctx.strokeText('巣穴へ!', 0, -20);
+  ctx.fillStyle = '#a7f3d0';
+  ctx.fillText('巣穴へ!', 0, -20);
+  ctx.restore();
+}
+
+function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle): void {
+  ctx.save();
+  ctx.translate(obs.x, obs.y);
+  ctx.rotate(obs.angle);
+
+  // Drop shadow
+  ctx.fillStyle = 'rgba(12, 18, 12, 0.38)';
+  ctx.beginPath();
+  ctx.ellipse(6, 10, obs.radius * 1.02, obs.radius * 0.85, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (obs.kind === 'rock') {
+    ctx.fillStyle = '#5c665a';
+    ctx.strokeStyle = '#272c26';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, obs.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Moss cap on boulder
+    ctx.fillStyle = '#4e733b';
+    ctx.beginPath();
+    ctx.ellipse(-obs.radius * 0.18, -obs.radius * 0.25, obs.radius * 0.55, obs.radius * 0.35, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Highlight rim
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.beginPath();
+    ctx.arc(-obs.radius * 0.26, -obs.radius * 0.32, obs.radius * 0.28, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Fallen moss log
+    ctx.fillStyle = '#5c4028';
+    ctx.strokeStyle = '#26180d';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.roundRect(-obs.radius * 1.05, -obs.radius * 0.72, obs.radius * 2.1, obs.radius * 1.44, 24);
+    ctx.fill();
+    ctx.stroke();
+
+    // Bark ridges
+    ctx.strokeStyle = '#3f2917';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(-obs.radius * 0.65, -obs.radius * 0.2);
+    ctx.lineTo(obs.radius * 0.55, -obs.radius * 0.2);
+    ctx.moveTo(-obs.radius * 0.45, obs.radius * 0.22);
+    ctx.lineTo(obs.radius * 0.7, obs.radius * 0.22);
+    ctx.stroke();
+
+    // Moss stripe
+    ctx.fillStyle = '#517a3b';
+    ctx.beginPath();
+    ctx.ellipse(-10, -obs.radius * 0.34, obs.radius * 0.52, obs.radius * 0.2, 0.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawStrayAcorn(ctx: CanvasRenderingContext2D, x: number, y: number, bobPhase: number): void {
+  const bob = Math.sin(bobPhase) * 4;
+  ctx.save();
+  ctx.translate(x, y + bob);
+
+  // Beacon glow
+  ctx.fillStyle = 'rgba(253, 224, 71, 0.26)';
+  ctx.beginPath();
+  ctx.arc(0, 0, 20, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = '#fef08a';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, 0, 16 + Math.sin(bobPhase * 1.5) * 2, 0, Math.PI * 2);
+  ctx.stroke();
+
+  drawAcornBody(ctx, 1, 1, false, false);
+  ctx.restore();
+}
+
+let cachedAcornNormal: HTMLCanvasElement | null = null;
+let cachedAcornExcited: HTMLCanvasElement | null = null;
+
+function getAcornSprite(excited: boolean): HTMLCanvasElement {
+  if (excited && cachedAcornExcited) return cachedAcornExcited;
+  if (!excited && cachedAcornNormal) return cachedAcornNormal;
+
+  const sprite = document.createElement('canvas');
+  sprite.width = 36;
+  sprite.height = 40;
+  const sctx = sprite.getContext('2d');
+  if (sctx) {
+    sctx.translate(18, 22);
+    drawAcornBody(sctx, 1, 1, excited, false);
+  }
+  if (excited) {
+    cachedAcornExcited = sprite;
+  } else {
+    cachedAcornNormal = sprite;
+  }
+  return sprite;
+}
+
+function drawAcorn(ctx: CanvasRenderingContext2D, acorn: Acorn, isDashing: boolean): void {
+  const hop = Math.abs(Math.sin(acorn.gaitPhase)) * 3.5;
+  ctx.save();
+  ctx.translate(acorn.x, acorn.y);
+
+  // Ground shadow
+  ctx.fillStyle = 'rgba(14, 20, 14, 0.35)';
+  ctx.beginPath();
+  ctx.ellipse(0, 7, 9, 4.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.translate(0, -hop);
+  if (acorn.scaleX !== 1 || acorn.scaleY !== 1) {
+    ctx.scale(acorn.scaleX, acorn.scaleY);
+  }
+
+  const sprite = getAcornSprite(isDashing || acorn.invulnTimer > 0);
+  ctx.drawImage(sprite, -18, -22);
+  ctx.restore();
+}
+
+function drawAcornBody(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  excited: boolean,
+  _tiny: boolean
+): void {
+  ctx.save();
+  ctx.scale(sx, sy);
+
+  // Nut body
+  ctx.fillStyle = '#d97706';
+  ctx.strokeStyle = '#291708';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.ellipse(0, 2, 9.5, 10.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Bottom tip
+  ctx.fillStyle = '#b45309';
+  ctx.beginPath();
+  ctx.arc(0, 10.5, 2.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Acorn cap (hat)
+  ctx.fillStyle = '#78350f';
+  ctx.strokeStyle = '#291708';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.ellipse(0, -5.5, 10.5, 5.2, 0, Math.PI, Math.PI * 2);
+  ctx.quadraticCurveTo(10.5, -2.5, 0, -2.5);
+  ctx.quadraticCurveTo(-10.5, -2.5, -10.5, -5.5);
+  ctx.fill();
+  ctx.stroke();
+
+  // Stem
+  ctx.strokeStyle = '#451a03';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(0, -10);
+  ctx.lineTo(1.5, -14);
+  ctx.stroke();
+
+  // Cute eyes
+  ctx.fillStyle = '#1c1008';
+  const eyeY = 2.2;
+  const eyeR = excited ? 2.0 : 1.5;
+  ctx.beginPath();
+  ctx.arc(-3.2, eyeY, eyeR, 0, Math.PI * 2);
+  ctx.arc(3.2, eyeY, eyeR, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (excited) {
+    // Tiny specular highlight in eyes
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(-3.6, eyeY - 0.6, 0.7, 0, Math.PI * 2);
+    ctx.arc(2.8, eyeY - 0.6, 0.7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawPredatorTelegraph(ctx: CanvasRenderingContext2D, p: Predator, nowSec: number): void {
+  if (p.state !== 'windup') return;
+
+  ctx.save();
+  if (p.kind === 'boar') {
+    const endX = p.x + p.dirX * 480;
+    const endY = p.y + p.dirY * 480;
+    ctx.strokeStyle = 'rgba(225, 29, 72, 0.34)';
+    ctx.lineWidth = p.radius * 2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(endX, endY);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(254, 205, 211, 0.85)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([14, 10]);
+    ctx.lineDashOffset = -nowSec * 90;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(endX, endY);
+    ctx.stroke();
+  } else if (p.kind === 'crow') {
+    const progress = Math.max(0, Math.min(1, 1 - p.stateTimer / 0.78));
+    ctx.fillStyle = 'rgba(225, 29, 72, 0.22)';
+    ctx.beginPath();
+    ctx.arc(p.targetX, p.targetY, 44, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#fb7185';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(p.targetX, p.targetY, 44 * (1 - progress * 0.65), 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (p.kind === 'bear') {
+    ctx.fillStyle = 'rgba(225, 29, 72, 0.26)';
+    ctx.strokeStyle = '#fb7185';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(p.targetX, p.targetY, 72, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (p.kind === 'squirrel') {
+    ctx.strokeStyle = 'rgba(251, 113, 133, 0.75)';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(p.x + p.dirX * 105, p.y + p.dirY * 105);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawPredator(ctx: CanvasRenderingContext2D, p: Predator, nowSec: number): void {
+  ctx.save();
+  ctx.translate(p.x, p.y);
+
+  // Ground shadow
+  const shadowOffsetY = p.kind === 'crow' && p.state !== 'attack' ? 28 : 10;
+  ctx.fillStyle = 'rgba(10, 16, 10, 0.36)';
+  ctx.beginPath();
+  ctx.ellipse(0, shadowOffsetY, p.radius * 0.95, p.radius * 0.55, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const bounce = p.state === 'chew' ? Math.sin(p.gaitPhase) * 3 : Math.abs(Math.sin(p.gaitPhase)) * 3;
+  ctx.translate(0, -bounce);
+  ctx.scale(p.scaleX, p.scaleY);
+
+  const flipX = Math.cos(p.facing) < 0 ? -1 : 1;
+  ctx.save();
+  ctx.scale(flipX, 1);
+
+  const isFlashing = p.flashTimer > 0;
+
+  if (p.kind === 'squirrel') {
+    // Bushy curled tail
+    ctx.fillStyle = isFlashing ? '#fef08a' : '#c2410c';
+    ctx.strokeStyle = '#291206';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.ellipse(-14, -8, 12, 16, -0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Body
+    ctx.fillStyle = isFlashing ? '#fef08a' : '#ea580c';
+    ctx.beginPath();
+    ctx.ellipse(2, 2, 15, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Ears
+    ctx.beginPath();
+    ctx.moveTo(4, -10);
+    ctx.lineTo(8, -18);
+    ctx.lineTo(12, -9);
+    ctx.fill();
+    ctx.stroke();
+
+    // Cheek puff when chewing
+    if (p.state === 'chew') {
+      ctx.fillStyle = '#fed7aa';
+      ctx.beginPath();
+      ctx.arc(10, 4, 6 + Math.sin(nowSec * 22) * 1.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Eye
+    ctx.fillStyle = '#1c1008';
+    ctx.beginPath();
+    ctx.arc(10, -2, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.kind === 'boar') {
+    // Bristly dark brown body
+    ctx.fillStyle = isFlashing ? '#fef08a' : '#573b2c';
+    ctx.strokeStyle = '#1f120b';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 27, 21, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Ridge mane
+    ctx.fillStyle = '#332016';
+    ctx.beginPath();
+    ctx.ellipse(-4, -14, 16, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Snout
+    ctx.fillStyle = '#9a6b54';
+    ctx.beginPath();
+    ctx.ellipse(24, 3, 7, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Tusks
+    ctx.fillStyle = '#fef3c7';
+    ctx.beginPath();
+    ctx.moveTo(19, 8);
+    ctx.lineTo(29, -2);
+    ctx.lineTo(23, 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Angry eye
+    ctx.fillStyle = p.state === 'windup' || p.state === 'attack' ? '#f43f5e' : '#1c1008';
+    ctx.beginPath();
+    ctx.arc(13, -5, 3, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.kind === 'crow') {
+    const flap = Math.sin(p.gaitPhase) * 9;
+    // Left & right wings
+    ctx.fillStyle = isFlashing ? '#fef08a' : '#1e293b';
+    ctx.strokeStyle = '#090d16';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(-4, 0);
+    ctx.quadraticCurveTo(-18, -18 + flap, -26, -4 + flap);
+    ctx.quadraticCurveTo(-14, 6, -4, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.ellipse(2, 0, 14, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Sharp yellow beak
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.moveTo(14, -2);
+    ctx.lineTo(25, 2);
+    ctx.lineTo(14, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Eye
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.arc(9, -2, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Bear
+    ctx.fillStyle = isFlashing ? '#fef08a' : '#6b442a';
+    ctx.strokeStyle = '#24140a';
+    ctx.lineWidth = 3.5;
+
+    // Ears
+    ctx.beginPath();
+    ctx.arc(-14, -25, 9, 0, Math.PI * 2);
+    ctx.arc(14, -25, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Big body
+    ctx.beginPath();
+    ctx.arc(0, 0, 34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Muzzle
+    ctx.fillStyle = '#b0825b';
+    ctx.beginPath();
+    ctx.ellipse(16, 4, 13, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Nose & eyes
+    ctx.fillStyle = '#1a0e07';
+    ctx.beginPath();
+    ctx.arc(23, 2, 4, 0, Math.PI * 2);
+    ctx.arc(11, -8, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+
+  // Status icon above predator (Windup "!", Chewing "モグモグ", Stunned "★")
+  if (p.state === 'windup') {
+    ctx.font = '900 18px "M PLUS Rounded 1c", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#4c0519';
+    ctx.strokeText('!', 0, -p.radius - 12);
+    ctx.fillStyle = '#fda4af';
+    ctx.fillText('!', 0, -p.radius - 12);
+  } else if (p.state === 'stunned') {
+    const spin = nowSec * 6;
+    ctx.fillStyle = '#fde047';
+    for (let s = 0; s < 3; s++) {
+      const ang = spin + (s * Math.PI * 2) / 3;
+      ctx.beginPath();
+      ctx.arc(Math.cos(ang) * 16, -p.radius - 12 + Math.sin(ang) * 5, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (p.state === 'chew') {
+    ctx.font = '800 13px "M PLUS Rounded 1c", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#1c1610';
+    ctx.strokeText('モグモグ', 0, -p.radius - 10);
+    ctx.fillStyle = '#fed7aa';
+    ctx.fillText('モグモグ', 0, -p.radius - 10);
+  }
+
+  ctx.restore();
+}
