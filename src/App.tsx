@@ -30,6 +30,7 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const dashBarRef = useRef<HTMLDivElement | null>(null);
   const shockBarRef = useRef<HTMLDivElement | null>(null);
+  const huddleBarRef = useRef<HTMLDivElement | null>(null);
   const timerTextRef = useRef<HTMLSpanElement | null>(null);
 
   const simRef = useRef<GameSimulation | null>(null);
@@ -291,9 +292,11 @@ export default function App() {
     let lastPhase = sim.phase;
     let lastGate = sim.gate.active;
     let lastHuddling = sim.huddling;
+    let lastOverheated = sim.huddleOverheated;
     let lastSecond = -1;
     let lastDashPct = -1;
     let lastShockPct = -1;
+    let lastHuddlePct = -1;
     let pausedDrawn = false;
     let rafId = 0;
 
@@ -352,6 +355,11 @@ export default function App() {
         lastShockPct = shockPct;
         shockBarRef.current.style.transform = `scaleX(${shockPct / 100})`;
       }
+      const huddlePct = Math.round(Math.max(0, Math.min(1, sim.huddleEnergy)) * 100);
+      if (huddleBarRef.current && huddlePct !== lastHuddlePct) {
+        lastHuddlePct = huddlePct;
+        huddleBarRef.current.style.transform = `scaleX(${huddlePct / 100})`;
+      }
       const sec = sim.gate.active
         ? Math.ceil(sim.extractionTimeLeft)
         : Math.max(0, Math.ceil(EXTRACTION_START_TIME - sim.elapsedTime));
@@ -368,7 +376,8 @@ export default function App() {
         sim.wave !== lastWave ||
         sim.phase !== lastPhase ||
         sim.gate.active !== lastGate ||
-        sim.huddling !== lastHuddling
+        sim.huddling !== lastHuddling ||
+        sim.huddleOverheated !== lastOverheated
       ) {
         lastAlive = aliveNow;
         lastRescued = sim.rescuedAcorns;
@@ -376,6 +385,7 @@ export default function App() {
         lastPhase = sim.phase;
         lastGate = sim.gate.active;
         lastHuddling = sim.huddling;
+        lastOverheated = sim.huddleOverheated;
         pausedDrawn = false;
         syncHudSnapshot();
       }
@@ -454,6 +464,7 @@ export default function App() {
           muted={muted}
           dashBarRef={dashBarRef}
           shockBarRef={shockBarRef}
+          huddleBarRef={huddleBarRef}
           timerTextRef={timerTextRef}
           onToggleMute={handleToggleMute}
           onPause={togglePause}

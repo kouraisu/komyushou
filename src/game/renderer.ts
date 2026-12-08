@@ -4,6 +4,7 @@ import {
   ARENA_MARGIN,
   ARENA_WIDTH,
   Acorn,
+  AcornVariant,
   Obstacle,
   Predator,
 } from './types';
@@ -172,7 +173,7 @@ export function renderSimulation(
   for (let i = 0; i < sim.strays.length; i++) {
     const s = sim.strays[i];
     if (!s.active) continue;
-    drawStrayAcorn(ctx, s.x, s.y, s.bobPhase);
+    drawStrayAcorn(ctx, s.x, s.y, s.bobPhase, s.variant);
   }
 
   // Obstacles (rocks & fallen logs)
@@ -478,47 +479,61 @@ function drawObstacle(ctx: CanvasRenderingContext2D, obs: Obstacle): void {
   ctx.restore();
 }
 
-function drawStrayAcorn(ctx: CanvasRenderingContext2D, x: number, y: number, bobPhase: number): void {
+function drawStrayAcorn(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  bobPhase: number,
+  variant: AcornVariant
+): void {
   const bob = Math.sin(bobPhase) * 4;
   ctx.save();
   ctx.translate(x, y + bob);
 
   // Beacon glow
-  ctx.fillStyle = 'rgba(253, 224, 71, 0.26)';
+  ctx.fillStyle =
+    variant === 'angel'
+      ? 'rgba(250, 204, 21, 0.34)'
+      : variant === 'panic'
+      ? 'rgba(244, 114, 182, 0.34)'
+      : variant === 'katana'
+      ? 'rgba(239, 68, 68, 0.32)'
+      : 'rgba(253, 224, 71, 0.26)';
   ctx.beginPath();
-  ctx.arc(0, 0, 20, 0, Math.PI * 2);
+  ctx.arc(0, 0, 21, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.strokeStyle = '#fef08a';
+  ctx.strokeStyle = variant === 'normal' ? '#fef08a' : '#ffffff';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.arc(0, 0, 16 + Math.sin(bobPhase * 1.5) * 2, 0, Math.PI * 2);
+  ctx.arc(0, 0, 17 + Math.sin(bobPhase * 1.5) * 2, 0, Math.PI * 2);
   ctx.stroke();
 
-  drawAcornBody(ctx, 1, 1, false, false);
+  const sprite = getAcornSprite(variant, false, true);
+  ctx.drawImage(sprite, -28, -28);
   ctx.restore();
 }
 
-let cachedAcornNormal: HTMLCanvasElement | null = null;
-let cachedAcornExcited: HTMLCanvasElement | null = null;
+const cachedAcornSprites = new Map<string, HTMLCanvasElement>();
 
-function getAcornSprite(excited: boolean): HTMLCanvasElement {
-  if (excited && cachedAcornExcited) return cachedAcornExcited;
-  if (!excited && cachedAcornNormal) return cachedAcornNormal;
+function getAcornSprite(
+  variant: AcornVariant,
+  excited: boolean,
+  shielded: boolean
+): HTMLCanvasElement {
+  const key = `${variant}-${excited ? 1 : 0}-${shielded ? 1 : 0}`;
+  const hit = cachedAcornSprites.get(key);
+  if (hit) return hit;
 
   const sprite = document.createElement('canvas');
-  sprite.width = 36;
-  sprite.height = 40;
+  sprite.width = 56;
+  sprite.height = 56;
   const sctx = sprite.getContext('2d');
   if (sctx) {
-    sctx.translate(18, 22);
-    drawAcornBody(sctx, 1, 1, excited, false);
+    sctx.translate(28, 28);
+    drawAcornBody(sctx, variant, excited, shielded);
   }
-  if (excited) {
-    cachedAcornExcited = sprite;
-  } else {
-    cachedAcornNormal = sprite;
-  }
+  cachedAcornSprites.set(key, sprite);
   return sprite;
 }
 
@@ -527,34 +542,79 @@ function drawAcorn(ctx: CanvasRenderingContext2D, acorn: Acorn, isDashing: boole
   ctx.save();
   ctx.translate(acorn.x, acorn.y);
 
-  // Ground shadow
-  ctx.fillStyle = 'rgba(14, 20, 14, 0.35)';
-  ctx.beginPath();
-  ctx.ellipse(0, 7, 9, 4.5, 0, 0, Math.PI * 2);
-  ctx.fill();
+  // Katana crimson splash puddle on the ground
+  if (acorn.variant === 'katana') {
+    ctx.fillStyle = 'rgba(153, 27, 27, 0.72)';
+    ctx.beginPath();
+    ctx.ellipse(0, 7, 15, 7.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Ground shadow
+    ctx.fillStyle = 'rgba(14, 20, 14, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(0, 7, 9, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   ctx.translate(0, -hop);
   if (acorn.scaleX !== 1 || acorn.scaleY !== 1) {
     ctx.scale(acorn.scaleX, acorn.scaleY);
   }
 
-  const sprite = getAcornSprite(isDashing || acorn.invulnTimer > 0);
-  ctx.drawImage(sprite, -18, -22);
+  const sprite = getAcornSprite(
+    acorn.variant,
+    isDashing || acorn.invulnTimer > 0,
+    acorn.shield > 0
+  );
+  ctx.drawImage(sprite, -28, -28);
   ctx.restore();
 }
 
 function drawAcornBody(
   ctx: CanvasRenderingContext2D,
-  sx: number,
-  sy: number,
+  variant: AcornVariant,
   excited: boolean,
-  _tiny: boolean
+  shielded: boolean
 ): void {
   ctx.save();
-  ctx.scale(sx, sy);
 
-  // Nut body
-  ctx.fillStyle = '#d97706';
+  // Angel golden rays & feathered wings (drawn behind the body, preserving acorn silhouette)
+  if (variant === 'angel') {
+    if (shielded) {
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+      ctx.lineWidth = 1.6;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2 + 0.3;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(ang) * 15, Math.sin(ang) * 14);
+        ctx.lineTo(Math.cos(ang) * 21, Math.sin(ang) * 19);
+        ctx.stroke();
+      }
+    }
+
+    // Left & Right feathered white wings
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#291708';
+    ctx.lineWidth = 1.8;
+    for (const dir of [-1, 1]) {
+      ctx.save();
+      ctx.scale(dir, 1);
+      ctx.beginPath();
+      ctx.moveTo(8, -1);
+      ctx.quadraticCurveTo(17, -9, 23, -5);
+      ctx.quadraticCurveTo(21, 1, 18, 2);
+      ctx.quadraticCurveTo(20, 5, 16, 6);
+      ctx.quadraticCurveTo(13, 8, 8, 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // Nut body (same exact silhouette; pink tint for panic variant)
+  ctx.fillStyle = variant === 'panic' ? '#f472b6' : '#d97706';
   ctx.strokeStyle = '#291708';
   ctx.lineWidth = 2.2;
   ctx.beginPath();
@@ -563,13 +623,13 @@ function drawAcornBody(
   ctx.stroke();
 
   // Bottom tip
-  ctx.fillStyle = '#b45309';
+  ctx.fillStyle = variant === 'panic' ? '#db2777' : '#b45309';
   ctx.beginPath();
   ctx.arc(0, 10.5, 2.2, 0, Math.PI * 2);
   ctx.fill();
 
   // Acorn cap (hat)
-  ctx.fillStyle = '#78350f';
+  ctx.fillStyle = variant === 'panic' ? '#8b6f5c' : '#78350f';
   ctx.strokeStyle = '#291708';
   ctx.lineWidth = 2.2;
   ctx.beginPath();
@@ -587,22 +647,98 @@ function drawAcornBody(
   ctx.lineTo(1.5, -14);
   ctx.stroke();
 
-  // Cute eyes
-  ctx.fillStyle = '#1c1008';
-  const eyeY = 2.2;
-  const eyeR = excited ? 2.0 : 1.5;
-  ctx.beginPath();
-  ctx.arc(-3.2, eyeY, eyeR, 0, Math.PI * 2);
-  ctx.arc(3.2, eyeY, eyeR, 0, Math.PI * 2);
-  ctx.fill();
-
-  if (excited) {
-    // Tiny specular highlight in eyes
-    ctx.fillStyle = '#ffffff';
+  // Face expressions
+  if (variant === 'panic') {
+    // Worried eyebrows
+    ctx.strokeStyle = '#1c1008';
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.arc(-3.6, eyeY - 0.6, 0.7, 0, Math.PI * 2);
-    ctx.arc(2.8, eyeY - 0.6, 0.7, 0, Math.PI * 2);
+    ctx.moveTo(-6, -0.5);
+    ctx.lineTo(-2.5, -1.6);
+    ctx.moveTo(6, -0.5);
+    ctx.lineTo(2.5, -1.6);
+    ctx.stroke();
+
+    // Swirly dizzy eyes
+    ctx.lineWidth = 1.2;
+    for (const ex of [-3.6, 3.6]) {
+      ctx.beginPath();
+      ctx.arc(ex, 2.2, 2.0, 0, Math.PI * 1.7);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(ex, 2.2, 0.8, 0, Math.PI * 2);
+      ctx.fillStyle = '#1c1008';
+      ctx.fill();
+    }
+
+    // Open wavy red panicked mouth
+    ctx.fillStyle = '#ef4444';
+    ctx.strokeStyle = '#1c1008';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.ellipse(0, 7.2, 3.4, 2.2, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
+  } else {
+    // Classic cute eyes
+    ctx.fillStyle = '#1c1008';
+    const eyeY = 2.2;
+    const eyeR = excited ? 2.0 : 1.5;
+    ctx.beginPath();
+    ctx.arc(-3.2, eyeY, eyeR, 0, Math.PI * 2);
+    ctx.arc(3.2, eyeY, eyeR, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (excited) {
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(-3.6, eyeY - 0.6, 0.7, 0, Math.PI * 2);
+      ctx.arc(2.8, eyeY - 0.6, 0.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Angel golden halo floating above the cap
+  if (variant === 'angel') {
+    ctx.strokeStyle = shielded ? '#facc15' : 'rgba(250, 204, 21, 0.45)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.ellipse(0.5, -16, 8.5, 2.6, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Katana sword sticking out of the nut body
+  if (variant === 'katana') {
+    ctx.save();
+    ctx.translate(4, 1);
+    ctx.rotate(-0.68);
+    // Blood droplet line on entry
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-1, 1);
+    ctx.lineTo(-1, 5.5);
+    ctx.stroke();
+    // Silver blade stub
+    ctx.fillStyle = '#e2e8f0';
+    ctx.strokeStyle = '#1c1008';
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(0, -1.8, 6, 3.6);
+    ctx.strokeRect(0, -1.8, 6, 3.6);
+    // Tsuba guard
+    ctx.fillStyle = '#334155';
+    ctx.beginPath();
+    ctx.ellipse(6, 0, 1.8, 4.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Hilt with diamond wrap
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(7.6, -2.1, 8, 4.2);
+    ctx.strokeRect(7.6, -2.1, 8, 4.2);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(9.5, -0.8, 1.6, 1.6);
+    ctx.fillRect(12.5, -0.8, 1.6, 1.6);
+    ctx.restore();
   }
 
   ctx.restore();

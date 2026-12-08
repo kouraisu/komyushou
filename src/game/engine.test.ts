@@ -152,3 +152,69 @@ test('score and rank reward saving more acorns and victory', () => {
   assert.equal(sRank.rank, 'S');
   assert.ok(sRank.score > defeatScore.score);
 });
+
+test('swarm includes rare angel, panic, and katana variants with distinct abilities', () => {
+  const sim = new GameSimulation();
+  sim.startRun('normal');
+  const snap = sim.getHudSnapshot();
+  assert.equal(snap.rareCounts.angel, 2);
+  assert.equal(snap.rareCounts.panic, 3);
+  assert.equal(snap.rareCounts.katana, 2);
+
+  // Panic gets extended dash i-frames
+  const panicAcorn = sim.acorns.find((a) => a.variant === 'panic')!;
+  const normalAcorn = sim.acorns.find((a) => a.variant === 'normal')!;
+  sim.triggerDash();
+  assert.ok(panicAcorn.invulnTimer > normalAcorn.invulnTimer);
+
+  // Katana shield absorbs first bite and stuns attacking predator
+  const katanaAcorn = sim.acorns.find((a) => a.variant === 'katana')!;
+  katanaAcorn.invulnTimer = 0;
+  for (const a of sim.acorns) {
+    if (a !== katanaAcorn) a.invulnTimer = 5;
+  }
+  const squirrel = sim.spawnPredator('squirrel', katanaAcorn.x, katanaAcorn.y);
+  squirrel.state = 'attack';
+  squirrel.stateTimer = 0.2;
+  sim.step(1 / 60, neutralInput());
+
+  assert.equal(katanaAcorn.alive, true);
+  assert.equal(katanaAcorn.shield, 0);
+  assert.equal(squirrel.state, 'stunned');
+});
+
+test('tight huddle slows movement, blocks dash, drains stamina to overheat, and suffers bonus AoE predation', () => {
+  const sim = new GameSimulation();
+  sim.startRun('normal');
+
+  // Blocks dash while huddling
+  sim.step(1 / 60, neutralInput({ huddle: true, dashJustPressed: true }));
+  assert.equal(sim.huddling, true);
+  assert.equal(sim.dashTimer, 0);
+
+  // Continuous huddle drains energy and triggers overheat
+  for (let i = 0; i < 180; i++) {
+    sim.step(0.02, neutralInput({ huddle: true }));
+  }
+  assert.equal(sim.huddleOverheated, true);
+  assert.equal(sim.huddling, false);
+
+  // AoE boar deals bonus eat count (+2) when swarm is huddling
+  const simHuddle = new GameSimulation();
+  simHuddle.startRun('normal');
+  simHuddle.step(1 / 60, neutralInput({ huddle: true }));
+  const c = simHuddle.getSwarmCentroid();
+  for (const a of simHuddle.acorns) {
+    a.x = c.x;
+    a.y = c.y;
+    a.variant = 'normal';
+    a.shield = 0;
+  }
+  const boar = simHuddle.spawnPredator('boar', c.x, c.y);
+  boar.state = 'attack';
+  boar.stateTimer = 0.4;
+  boar.vx = 0;
+  boar.vy = 0;
+  simHuddle.step(1 / 60, neutralInput({ huddle: true }));
+  assert.equal(simHuddle.eatenAcorns, 6);
+});

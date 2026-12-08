@@ -3,6 +3,7 @@ import {
   ARENA_MARGIN,
   ARENA_WIDTH,
   Acorn,
+  AcornVariant,
   DifficultyMode,
   EXTRACTION_DURATION,
   EXTRACTION_START_TIME,
@@ -22,6 +23,13 @@ import {
   StrayAcorn,
   Vec2,
 } from './types';
+
+export function getInitialAcornVariant(slotIndex: number): AcornVariant {
+  if (slotIndex === 6 || slotIndex === 28) return 'angel';
+  if (slotIndex === 11 || slotIndex === 22 || slotIndex === 37) return 'panic';
+  if (slotIndex === 16 || slotIndex === 41) return 'katana';
+  return 'normal';
+}
 
 export interface SimCallbacks {
   onDash?: () => void;
@@ -165,6 +173,8 @@ export class GameSimulation {
   public shockwaveRingY = 0;
 
   public huddling = false;
+  public huddleEnergy = 1;
+  public huddleOverheated = false;
   public hitstopTimer = 0;
   public trauma = 0;
   public defeatBeatTimer = 0;
@@ -231,6 +241,8 @@ export class GameSimulation {
     this.shockwaveCooldown = 0;
     this.shockwaveRingTimer = 0;
     this.huddling = false;
+    this.huddleEnergy = 1;
+    this.huddleOverheated = false;
     this.hitstopTimer = 0;
     this.trauma = 0;
     this.defeatBeatTimer = 0;
@@ -251,6 +263,7 @@ export class GameSimulation {
 
     for (let i = 0; i < INITIAL_ACORN_COUNT; i++) {
       const off = computeFormationOffset(i, INITIAL_ACORN_COUNT, false);
+      const variant = getInitialAcornVariant(i);
       this.acorns.push({
         id: this.nextEntityId++,
         x: this.guideX + off.x,
@@ -265,6 +278,8 @@ export class GameSimulation {
         invulnTimer: 0,
         alive: true,
         rescued: false,
+        variant,
+        shield: variant === 'angel' || variant === 'katana' ? 1 : 0,
         seed: (i * 0.6180339) % 1,
       });
     }
@@ -469,15 +484,31 @@ export class GameSimulation {
       this.dashBufferTimer = Math.max(0, this.dashBufferTimer - dt);
     }
 
-    if (this.dashBufferTimer > 0 && this.dashCooldown <= 0 && this.dashTimer <= 0) {
+    // Tight huddle stamina & overheat weakness
+    if (input.huddle && !this.huddleOverheated && this.huddleEnergy > 0) {
+      this.huddling = true;
+      this.huddleEnergy = Math.max(0, this.huddleEnergy - dt * 0.36);
+      if (this.huddleEnergy <= 0) {
+        this.huddleOverheated = true;
+        this.huddling = false;
+        const c = this.getSwarmCentroid();
+        this.spawnFloatingText(c.x, c.y - 28, '密集息切れ！', '#fb923c');
+      }
+    } else {
+      this.huddling = false;
+      this.huddleEnergy = Math.min(1, this.huddleEnergy + dt * 0.28);
+      if (this.huddleOverheated && this.huddleEnergy >= 0.45) {
+        this.huddleOverheated = false;
+      }
+    }
+
+    if (this.dashBufferTimer > 0 && this.dashCooldown <= 0 && this.dashTimer <= 0 && !this.huddling) {
       this.triggerDash();
     }
 
     if (input.shockwaveJustPressed && this.shockwaveCooldown <= 0) {
       this.triggerShockwave();
     }
-
-    this.huddling = input.huddle;
 
     // Guide steering (WASD/Arrows take priority, else pointer drag)
     let moveX = (input.right ? 1 : 0) - (input.left ? 1 : 0);
@@ -497,7 +528,8 @@ export class GameSimulation {
       }
     }
 
-    const baseSpeed = this.huddling ? 315 : 375;
+    // Huddling carries a substantial speed penalty (0.67x)
+    const baseSpeed = this.huddling ? 250 : 375;
     const speed = this.dashTimer > 0 ? baseSpeed * 1.9 : baseSpeed;
     this.guideX += moveX * speed * dt;
     this.guideY += moveY * speed * dt;
@@ -524,7 +556,8 @@ export class GameSimulation {
     for (let i = 0; i < this.acorns.length; i++) {
       const a = this.acorns[i];
       if (!a.alive || a.rescued) continue;
-      a.invulnTimer = Math.max(a.invulnTimer, 0.28);
+      const bonusInvuln = a.variant === 'panic' ? 0.55 : 0.28;
+      a.invulnTimer = Math.max(a.invulnTimer, bonusInvuln);
       a.scaleX = 1.24;
       a.scaleY = 0.78;
       if (i % 3 === 0) {
@@ -535,7 +568,7 @@ export class GameSimulation {
           (Math.random() - 0.5) * 70,
           5 + Math.random() * 4,
           0.35,
-          '#d8c394',
+          a.variant === 'angel' ? '#fde047' : a.variant === 'panic' ? '#f472b6' : '#d8c394',
           'dust'
         );
       }
@@ -640,12 +673,18 @@ export class GameSimulation {
         const sx = ARENA_MARGIN + 150 + Math.random() * (ARENA_WIDTH - ARENA_MARGIN * 2 - 300);
         const sy = ARENA_MARGIN + 150 + Math.random() * (ARENA_HEIGHT - ARENA_MARGIN * 2 - 300);
         const pushed = resolveObstaclePush({ x: sx, y: sy }, 28, this.obstacles);
+        const rRoll = Math.random();
+        let strayVariant: AcornVariant = 'normal';
+        if (rRoll < 0.09) strayVariant = 'angel';
+        else if (rRoll < 0.18) strayVariant = 'panic';
+        else if (rRoll < 0.27) strayVariant = 'katana';
         this.strays.push({
           id: this.nextEntityId++,
           x: pushed.x,
           y: pushed.y,
           bobPhase: Math.random() * Math.PI * 2,
           active: true,
+          variant: strayVariant,
         });
       }
     }
@@ -703,8 +742,11 @@ export class GameSimulation {
       const dy = targetY - a.y;
       const dist = Math.hypot(dx, dy);
 
-      // Spring-damper attraction toward deterministic formation slot
-      const desiredSpeed = Math.min(this.dashTimer > 0 ? 780 : 540, dist * 7.2);
+      // Spring-damper attraction toward deterministic formation slot (rare variants move faster)
+      const variantSpeedMult =
+        a.variant === 'panic' ? 1.35 : a.variant === 'angel' ? 1.2 : 1.0;
+      const maxSlotSpeed = (this.dashTimer > 0 ? 780 : 540) * variantSpeedMult;
+      const desiredSpeed = Math.min(maxSlotSpeed, dist * 7.2 * variantSpeedMult);
       const desiredVx = dist > 0.5 ? (dx / dist) * desiredSpeed : 0;
       const desiredVy = dist > 0.5 ? (dy / dist) * desiredSpeed : 0;
 
@@ -791,9 +833,19 @@ export class GameSimulation {
             invulnTimer: 0.5,
             alive: true,
             rescued: false,
+            variant: s.variant,
+            shield: s.variant === 'angel' || s.variant === 'katana' ? 1 : 0,
             seed: Math.random(),
           });
-          this.spawnFloatingText(s.x, s.y - 20, '+1 仲間!', '#fde047');
+          const joinText =
+            s.variant === 'angel'
+              ? '+1 天使!'
+              : s.variant === 'panic'
+              ? '+1 ぴんく!'
+              : s.variant === 'katana'
+              ? '+1 侍!'
+              : '+1 仲間!';
+          this.spawnFloatingText(s.x, s.y - 20, joinText, '#fde047');
           for (let k = 0; k < 7; k++) {
             this.spawnParticle(
               s.x,
@@ -829,7 +881,13 @@ export class GameSimulation {
     return nearest;
   }
 
-  private tryEatAcornsInRadius(x: number, y: number, radius: number, maxEat: number): number {
+  private tryEatAcornsInRadius(
+    x: number,
+    y: number,
+    radius: number,
+    maxEat: number,
+    attacker?: Predator
+  ): number {
     let eaten = 0;
     for (let i = 0; i < this.acorns.length; i++) {
       if (eaten >= maxEat) break;
@@ -837,6 +895,62 @@ export class GameSimulation {
       if (!a.alive || a.rescued || a.invulnTimer > 0) continue;
       const dist = Math.hypot(a.x - x, a.y - y);
       if (dist <= radius + a.radius) {
+        // Panic pink acorn has a slippery panic dodge chance (40%)
+        if (a.variant === 'panic' && Math.random() < 0.4) {
+          a.invulnTimer = 0.45;
+          a.scaleX = 1.32;
+          a.scaleY = 0.72;
+          const dx = a.x - x;
+          const dy = a.y - y;
+          const len = Math.hypot(dx, dy) || 1;
+          a.vx += (dx / len) * 260;
+          a.vy += (dy / len) * 260;
+          this.spawnFloatingText(a.x, a.y - 16, 'ヒャッ!', '#f9a8d4');
+          continue;
+        }
+
+        // Katana counter-stuns attacking predator on contact!
+        if (a.variant === 'katana' && attacker && attacker.state !== 'stunned') {
+          attacker.state = 'stunned';
+          attacker.stateTimer = 1.3;
+          attacker.hasToken = false;
+          attacker.flashTimer = 0.16;
+          const dx = attacker.x - a.x;
+          const dy = attacker.y - a.y;
+          const len = Math.hypot(dx, dy) || 1;
+          attacker.vx = (dx / len) * 240;
+          attacker.vy = (dy / len) * 240;
+          this.spawnFloatingText(attacker.x, attacker.y - attacker.radius - 10, '斬ッ!', '#ef4444');
+        }
+
+        // Angel & Katana shield absorbs 1 bite
+        if (a.shield > 0) {
+          a.shield--;
+          a.invulnTimer = 0.85;
+          a.scaleX = 1.25;
+          a.scaleY = 0.78;
+          this.spawnFloatingText(
+            a.x,
+            a.y - 16,
+            a.variant === 'angel' ? '聖なる守り!' : '刀で弾いた!',
+            a.variant === 'angel' ? '#fde047' : '#fca5a5'
+          );
+          for (let k = 0; k < 8; k++) {
+            const ang = (k / 8) * Math.PI * 2;
+            this.spawnParticle(
+              a.x,
+              a.y,
+              Math.cos(ang) * 120,
+              Math.sin(ang) * 120,
+              4.5,
+              0.35,
+              a.variant === 'angel' ? '#fef08a' : '#f87171',
+              'spark'
+            );
+          }
+          continue;
+        }
+
         a.alive = false;
         eaten++;
         this.eatenAcorns++;
@@ -851,7 +965,7 @@ export class GameSimulation {
             Math.sin(ang) * spd,
             4 + Math.random() * 3,
             0.45,
-            k % 2 === 0 ? '#a16207' : '#d97706',
+            a.variant === 'panic' ? '#f472b6' : k % 2 === 0 ? '#a16207' : '#d97706',
             'shell'
           );
         }
@@ -865,13 +979,27 @@ export class GameSimulation {
     return eaten;
   }
 
+  private isNearShieldedAngel(x: number, y: number): boolean {
+    for (let i = 0; i < this.acorns.length; i++) {
+      const a = this.acorns[i];
+      if (a.alive && !a.rescued && a.variant === 'angel' && a.shield > 0) {
+        if (Math.hypot(a.x - x, a.y - y) <= 95) return true;
+      }
+    }
+    return false;
+  }
+
   private updatePredators(dt: number): void {
     const aliveList = this.getAliveAcorns();
     const centroid = this.getSwarmCentroid();
-    const speedScale = this.difficulty === 'hard' ? 1.15 : 1.0;
+    const baseSpeedScale = this.difficulty === 'hard' ? 1.15 : 1.0;
 
     for (let i = 0; i < this.predators.length; i++) {
       const p = this.predators[i];
+      const speedScale =
+        p.state === 'hunt' && this.isNearShieldedAngel(p.x, p.y)
+          ? baseSpeedScale * 0.78
+          : baseSpeedScale;
       p.flashTimer = Math.max(0, p.flashTimer - dt);
       p.scaleX += (1 - p.scaleX) * Math.min(1, dt * 10);
       p.scaleY += (1 - p.scaleY) * Math.min(1, dt * 10);
@@ -970,7 +1098,7 @@ export class GameSimulation {
       const res = resolveObstaclePush({ x: p.x, y: p.y }, p.radius, this.obstacles);
       p.x = res.x;
       p.y = res.y;
-      const ate = this.tryEatAcornsInRadius(p.x, p.y, p.radius + 8, 2);
+      const ate = this.tryEatAcornsInRadius(p.x, p.y, p.radius + 8, 2, p);
       if (ate > 0) {
         p.eatenCount += ate;
         p.hasToken = false;
@@ -1044,7 +1172,9 @@ export class GameSimulation {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.gaitPhase += 28 * dt;
-      const ate = this.tryEatAcornsInRadius(p.x, p.y, p.radius + 6, 4);
+      // Tight Huddle leaves the packed herd vulnerable to sweeping AoE predators (+2 maxEat)
+      const boarMaxEat = this.huddling ? 6 : 4;
+      const ate = this.tryEatAcornsInRadius(p.x, p.y, p.radius + 6, boarMaxEat, p);
       if (ate > 0) {
         p.eatenCount += ate;
       }
@@ -1117,7 +1247,8 @@ export class GameSimulation {
       p.x += (p.targetX - p.x) * Math.min(1, dt * 18);
       p.y += (p.targetY - p.y) * Math.min(1, dt * 18);
       if (p.stateTimer <= 0.12) {
-        const ate = this.tryEatAcornsInRadius(p.targetX, p.targetY, 44, 2);
+        const crowMaxEat = this.huddling ? 4 : 2;
+        const ate = this.tryEatAcornsInRadius(p.targetX, p.targetY, 44, crowMaxEat, p);
         if (ate > 0) {
           p.eatenCount += ate;
           p.hasToken = false;
@@ -1172,7 +1303,8 @@ export class GameSimulation {
         p.stateTimer = 0.25;
         p.scaleX = 1.25;
         p.scaleY = 0.8;
-        const ate = this.tryEatAcornsInRadius(p.targetX, p.targetY, 72, 4);
+        const bearMaxEat = this.huddling ? 6 : 4;
+        const ate = this.tryEatAcornsInRadius(p.targetX, p.targetY, 72, bearMaxEat, p);
         if (ate > 0) {
           p.eatenCount += ate;
         }
@@ -1267,7 +1399,19 @@ export class GameSimulation {
   }
 
   public getHudSnapshot(): HudSnapshot {
-    const aliveAcorns = this.getAliveAcorns().length;
+    let aliveAcorns = 0;
+    let angel = 0;
+    let panic = 0;
+    let katana = 0;
+    for (let i = 0; i < this.acorns.length; i++) {
+      const a = this.acorns[i];
+      if (a.alive && !a.rescued) {
+        aliveAcorns++;
+        if (a.variant === 'angel') angel++;
+        else if (a.variant === 'panic') panic++;
+        else if (a.variant === 'katana') katana++;
+      }
+    }
     const { score, rank } = computeScoreAndRank(
       aliveAcorns,
       this.rescuedAcorns,
@@ -1290,10 +1434,13 @@ export class GameSimulation {
       dashReadyRatio: Math.max(0, Math.min(1, 1 - this.dashCooldown / 2.0)),
       shockwaveReadyRatio: Math.max(0, Math.min(1, 1 - this.shockwaveCooldown / 5.5)),
       huddling: this.huddling,
+      huddleEnergy: this.huddleEnergy,
+      huddleOverheated: this.huddleOverheated,
       predatorCount: this.predators.length,
       score,
       bestScore: this.bestScore,
       rank,
+      rareCounts: { angel, panic, katana },
     };
   }
 }

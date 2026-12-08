@@ -16,6 +16,8 @@ export interface Obstacle {
   angle: number;
 }
 
+export type AcornVariant = 'normal' | 'angel' | 'panic' | 'katana';
+
 export interface Acorn {
   id: number;
   x: number;
@@ -30,6 +32,8 @@ export interface Acorn {
   invulnTimer: number;
   alive: boolean;
   rescued: boolean;
+  variant: AcornVariant;
+  shield: number;
   /** Visual bob offset so acorns don't animate in robotic lockstep */
   seed: number;
 }
@@ -69,6 +73,7 @@ export interface StrayAcorn {
   y: number;
   bobPhase: number;
   active: boolean;
+  variant: AcornVariant;
 }
 
 export interface SanctuaryGate {
@@ -131,10 +136,17 @@ export interface HudSnapshot {
   dashReadyRatio: number;
   shockwaveReadyRatio: number;
   huddling: boolean;
+  huddleEnergy: number;
+  huddleOverheated: boolean;
   predatorCount: number;
   score: number;
   bestScore: number;
   rank: 'S' | 'A' | 'B' | 'C';
+  rareCounts: {
+    angel: number;
+    panic: number;
+    katana: number;
+  };
 }
 
 export const ARENA_WIDTH = 2200;

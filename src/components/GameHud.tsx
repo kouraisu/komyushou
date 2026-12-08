@@ -7,6 +7,7 @@ interface GameHudProps {
   muted: boolean;
   dashBarRef: React.RefObject<HTMLDivElement | null>;
   shockBarRef: React.RefObject<HTMLDivElement | null>;
+  huddleBarRef: React.RefObject<HTMLDivElement | null>;
   timerTextRef: React.RefObject<HTMLSpanElement | null>;
   onToggleMute: () => void;
   onPause: () => void;
@@ -21,6 +22,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   muted,
   dashBarRef,
   shockBarRef,
+  huddleBarRef,
   timerTextRef,
   onToggleMute,
   onPause,
@@ -66,6 +68,11 @@ export const GameHud: React.FC<GameHudProps> = ({
                 /{hud.initialAcorns}
               </span>
             </div>
+            {(hud.rareCounts.angel > 0 || hud.rareCounts.panic > 0 || hud.rareCounts.katana > 0) && (
+              <div className="mt-1 text-[10px] text-[#d6cba8] whitespace-nowrap font-mono-num">
+                天使{hud.rareCounts.angel} · ぴんく{hud.rareCounts.panic} · 侍{hud.rareCounts.katana}
+              </div>
+            )}
           </div>
           {hud.extractionActive && (
             <div className="pl-2 sm:pl-3 border-l border-[#6e5536]">
@@ -194,16 +201,26 @@ export const GameHud: React.FC<GameHudProps> = ({
             onPointerDown={() => onToggleHuddle(true)}
             onPointerUp={() => onToggleHuddle(false)}
             onPointerLeave={() => onToggleHuddle(false)}
-            className={`wood-plaque rounded-lg px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-left cursor-pointer transition-colors ${
-              hud.huddling ? 'border-[#fbbf24] bg-[#452b12]/90' : ''
+            className={`wood-plaque rounded-lg px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-left min-w-[116px] sm:min-w-[136px] cursor-pointer transition-colors ${
+              hud.huddling
+                ? 'border-[#fbbf24] bg-[#452b12]/90'
+                : hud.huddleOverheated
+                ? 'border-[#fb7185] bg-[#3b151a]/90'
+                : ''
             }`}
           >
-            <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-bold text-[#fef3c7] whitespace-nowrap">
-              <span>密集陣形</span>
+            <div className="flex items-center justify-between gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-bold text-[#fef3c7] whitespace-nowrap">
+              <span>{hud.huddleOverheated ? '密集息切れ' : '密集陣形'}</span>
               <span className="font-mono-num text-[10px] sm:text-[11px] text-[#d6cba8]">[Shift]</span>
             </div>
-            <div className="text-[10px] sm:text-[11px] text-[#b5a888] mt-0.5 whitespace-nowrap">
-              {hud.huddling ? 'ギュッと密集中' : '長押しで縮小'}
+            <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#120e0a] overflow-hidden">
+              <div
+                ref={huddleBarRef}
+                className={`h-full w-full origin-left ${
+                  hud.huddleOverheated ? 'bg-[#fb7185]' : 'bg-[#fb923c]'
+                }`}
+                style={{ transform: `scaleX(${hud.huddleEnergy})` }}
+              />
             </div>
           </button>
         </div>
