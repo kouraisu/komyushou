@@ -40,6 +40,8 @@ export default function App() {
     down: false,
     left: false,
     right: false,
+    stickX: 0,
+    stickY: 0,
     huddle: false,
     dashJustPressed: false,
     shockwaveJustPressed: false,
@@ -47,8 +49,14 @@ export default function App() {
     pointerWorldX: 0,
     pointerWorldY: 0,
   });
-  const pointerClientRef = useRef<{ active: boolean; clientX: number; clientY: number }>({
+  const pointerClientRef = useRef<{
+    active: boolean;
+    pointerId: number | null;
+    clientX: number;
+    clientY: number;
+  }>({
     active: false,
+    pointerId: null,
     clientX: 0,
     clientY: 0,
   });
@@ -56,6 +64,12 @@ export default function App() {
 
   const [muted, setMuted] = useState(false);
   const [difficulty, setDifficulty] = useState<DifficultyMode>('normal');
+  const [isMobileControls, setIsMobileControls] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    const hasTouch = navigator.maxTouchPoints > 0;
+    return window.innerWidth < 768 || (coarse && hasTouch);
+  });
 
   if (!simRef.current) {
     simRef.current = new GameSimulation(
@@ -85,11 +99,14 @@ export default function App() {
     inputRef.current.down = false;
     inputRef.current.left = false;
     inputRef.current.right = false;
+    inputRef.current.stickX = 0;
+    inputRef.current.stickY = 0;
     inputRef.current.huddle = false;
     inputRef.current.dashJustPressed = false;
     inputRef.current.shockwaveJustPressed = false;
     inputRef.current.pointerActive = false;
     pointerClientRef.current.active = false;
+    pointerClientRef.current.pointerId = null;
     touchHuddleRef.current = false;
   }, []);
 
@@ -167,6 +184,23 @@ export default function App() {
       syncBodyState('title');
     }
   }, [difficulty, startOrRestart, syncBodyState]);
+
+  // Auto-detect mobile width / touch capabilities
+  useEffect(() => {
+    const checkMobile = () => {
+      const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+      const hasTouch = navigator.maxTouchPoints > 0;
+      setIsMobileControls((prev) => prev || window.innerWidth < 768 || (coarse && hasTouch));
+    };
+    const onResize = () => {
+      const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+      const hasTouch = navigator.maxTouchPoints > 0;
+      setIsMobileControls(window.innerWidth < 768 || (coarse && hasTouch));
+    };
+    checkMobile();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   // Keyboard listeners + focus loss hygiene
   useEffect(() => {
@@ -289,6 +323,7 @@ export default function App() {
     let lastAlive = sim.getAliveAcorns().length;
     let lastRescued = sim.rescuedAcorns;
     let lastWave = sim.wave;
+    let lastBossActive = sim.predators.some((p) => p.kind === 'boss');
     let lastPhase = sim.phase;
     let lastGate = sim.gate.active;
     let lastHuddling = sim.huddling;
@@ -346,18 +381,21 @@ export default function App() {
 
       // Update fast-changing HUD bars & integer seconds via DOM refs only when changed
       const dashPct = Math.round(Math.max(0, Math.min(1, 1 - sim.dashCooldown / 2.0)) * 100);
-      if (dashBarRef.current && dashPct !== lastDashPct) {
+      if (dashBarRef.current && (dashPct !== lastDashPct || dashBarRef.current.dataset.init !== '1')) {
         lastDashPct = dashPct;
+        dashBarRef.current.dataset.init = '1';
         dashBarRef.current.style.transform = `scaleX(${dashPct / 100})`;
       }
       const shockPct = Math.round(Math.max(0, Math.min(1, 1 - sim.shockwaveCooldown / 5.5)) * 100);
-      if (shockBarRef.current && shockPct !== lastShockPct) {
+      if (shockBarRef.current && (shockPct !== lastShockPct || shockBarRef.current.dataset.init !== '1')) {
         lastShockPct = shockPct;
+        shockBarRef.current.dataset.init = '1';
         shockBarRef.current.style.transform = `scaleX(${shockPct / 100})`;
       }
       const huddlePct = Math.round(Math.max(0, Math.min(1, sim.huddleEnergy)) * 100);
-      if (huddleBarRef.current && huddlePct !== lastHuddlePct) {
+      if (huddleBarRef.current && (huddlePct !== lastHuddlePct || huddleBarRef.current.dataset.init !== '1')) {
         lastHuddlePct = huddlePct;
+        huddleBarRef.current.dataset.init = '1';
         huddleBarRef.current.style.transform = `scaleX(${huddlePct / 100})`;
       }
       const sec = sim.gate.active
@@ -370,10 +408,12 @@ export default function App() {
 
       // Sync React HUD only on discrete state transitions
       const aliveNow = sim.getAliveAcorns().length;
+      const bossActiveNow = sim.predators.some((p) => p.kind === 'boss');
       if (
         aliveNow !== lastAlive ||
         sim.rescuedAcorns !== lastRescued ||
         sim.wave !== lastWave ||
+        bossActiveNow !== lastBossActive ||
         sim.phase !== lastPhase ||
         sim.gate.active !== lastGate ||
         sim.huddling !== lastHuddling ||
@@ -382,6 +422,7 @@ export default function App() {
         lastAlive = aliveNow;
         lastRescued = sim.rescuedAcorns;
         lastWave = sim.wave;
+        lastBossActive = bossActiveNow;
         lastPhase = sim.phase;
         lastGate = sim.gate.active;
         lastHuddling = sim.huddling;
@@ -409,13 +450,18 @@ export default function App() {
   }, [syncHudSnapshot]);
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === 'touch') {
+      setIsMobileControls(true);
+    }
     if (simRef.current?.phase !== 'playing') return;
     if (e.button === 2) {
       touchHuddleRef.current = true;
       return;
     }
+    if (pointerClientRef.current.active) return;
     pointerClientRef.current = {
       active: true,
+      pointerId: e.pointerId,
       clientX: e.clientX,
       clientY: e.clientY,
     };
@@ -423,6 +469,7 @@ export default function App() {
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!pointerClientRef.current.active) return;
+    if (pointerClientRef.current.pointerId !== e.pointerId) return;
     pointerClientRef.current.clientX = e.clientX;
     pointerClientRef.current.clientY = e.clientY;
   };
@@ -432,7 +479,10 @@ export default function App() {
       touchHuddleRef.current = false;
       return;
     }
-    pointerClientRef.current.active = false;
+    if (pointerClientRef.current.pointerId === e.pointerId || e.type === 'pointercancel') {
+      pointerClientRef.current.active = false;
+      pointerClientRef.current.pointerId = null;
+    }
   };
 
   return (
@@ -462,6 +512,7 @@ export default function App() {
         <GameHud
           hud={hud}
           muted={muted}
+          isMobileControls={isMobileControls}
           dashBarRef={dashBarRef}
           shockBarRef={shockBarRef}
           huddleBarRef={huddleBarRef}
@@ -469,6 +520,10 @@ export default function App() {
           onToggleMute={handleToggleMute}
           onPause={togglePause}
           onRestart={() => startOrRestart(difficulty)}
+          onStickChange={(x, y) => {
+            inputRef.current.stickX = x;
+            inputRef.current.stickY = y;
+          }}
           onTriggerDash={() => {
             inputRef.current.dashJustPressed = true;
           }}

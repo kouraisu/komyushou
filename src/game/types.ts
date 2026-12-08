@@ -38,8 +38,9 @@ export interface Acorn {
   seed: number;
 }
 
-export type PredatorKind = 'squirrel' | 'boar' | 'crow' | 'bear';
+export type PredatorKind = 'squirrel' | 'boar' | 'crow' | 'bear' | 'fox' | 'boss';
 export type PredatorAIState = 'hunt' | 'windup' | 'attack' | 'chew' | 'stunned';
+export type BossPattern = 'charge' | 'stomp' | 'barrage';
 
 export interface Predator {
   id: number;
@@ -65,6 +66,18 @@ export interface Predator {
   scaleY: number;
   hasToken: boolean;
   orbitAngle: number;
+  bossPattern?: BossPattern;
+  bossStep?: number;
+}
+
+export interface HazardZone {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  timer: number;
+  maxTimer: number;
+  active: boolean;
 }
 
 export interface StrayAcorn {
@@ -113,6 +126,8 @@ export interface InputState {
   down: boolean;
   left: boolean;
   right: boolean;
+  stickX?: number;
+  stickY?: number;
   huddle: boolean;
   dashJustPressed: boolean;
   shockwaveJustPressed: boolean;
@@ -132,6 +147,7 @@ export interface HudSnapshot {
   elapsedTime: number;
   extractionTimeLeft: number;
   wave: number;
+  bossActive: boolean;
   extractionActive: boolean;
   dashReadyRatio: number;
   shockwaveReadyRatio: number;

@@ -164,7 +164,30 @@ export function renderSimulation(
     ctx.restore();
   }
 
-  // Predator telegraphs on ground (drawn under actors for high readability)
+  // Predator telegraphs & barrage hazard zones on ground (drawn under actors for high readability)
+  for (let i = 0; i < sim.hazardZones.length; i++) {
+    const hz = sim.hazardZones[i];
+    if (!hz.active) continue;
+    const progress = Math.max(0, Math.min(1, 1 - hz.timer / hz.maxTimer));
+    ctx.save();
+    ctx.fillStyle = `rgba(225, 29, 72, ${0.18 + progress * 0.24})`;
+    ctx.beginPath();
+    ctx.arc(hz.x, hz.y, hz.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#fb7185';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(hz.x, hz.y, hz.radius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(251, 113, 133, 0.25)';
+    ctx.beginPath();
+    ctx.arc(hz.x, hz.y, hz.radius * progress, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   for (let i = 0; i < sim.predators.length; i++) {
     drawPredatorTelegraph(ctx, sim.predators[i], nowSec);
   }
@@ -795,6 +818,71 @@ function drawPredatorTelegraph(ctx: CanvasRenderingContext2D, p: Predator, nowSe
     ctx.moveTo(p.x, p.y);
     ctx.lineTo(p.x + p.dirX * 105, p.y + p.dirY * 105);
     ctx.stroke();
+  } else if (p.kind === 'fox') {
+    ctx.strokeStyle = 'rgba(251, 146, 60, 0.85)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([8, 6]);
+    ctx.lineDashOffset = -nowSec * 70;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(p.targetX, p.targetY);
+    ctx.stroke();
+
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(251, 146, 60, 0.22)';
+    ctx.strokeStyle = '#fb923c';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(p.targetX, p.targetY, 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (p.kind === 'boss') {
+    const pattern = p.bossPattern ?? 'charge';
+    if (pattern === 'charge') {
+      const endX = p.x + p.dirX * 560;
+      const endY = p.y + p.dirY * 560;
+      ctx.strokeStyle = 'rgba(225, 29, 72, 0.36)';
+      ctx.lineWidth = p.radius * 1.9;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(endX, endY);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(254, 205, 211, 0.9)';
+      ctx.lineWidth = 3.5;
+      ctx.setLineDash([16, 10]);
+      ctx.lineDashOffset = -nowSec * 110;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(endX, endY);
+      ctx.stroke();
+    } else if (pattern === 'stomp') {
+      const progress = Math.max(0, Math.min(1, 1 - p.stateTimer / 0.85));
+      ctx.fillStyle = 'rgba(225, 29, 72, 0.24)';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 200, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#fb7185';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 200, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(251, 113, 133, 0.26)';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 200 * progress, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = '#fb7185';
+      ctx.lineWidth = 3.5;
+      ctx.setLineDash([10, 6]);
+      ctx.lineDashOffset = nowSec * 60;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.radius + 22, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
   ctx.restore();
 }
@@ -928,6 +1016,136 @@ function drawPredator(ctx: CanvasRenderingContext2D, p: Predator, nowSec: number
     ctx.fillStyle = '#f8fafc';
     ctx.beginPath();
     ctx.arc(9, -2, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.kind === 'fox') {
+    // Sleek bushy orange tail with white tip
+    ctx.fillStyle = isFlashing ? '#fef08a' : '#ea580c';
+    ctx.strokeStyle = '#291206';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.ellipse(-18, -3, 14, 8, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#fffbeb';
+    ctx.beginPath();
+    ctx.ellipse(-26, -7, 6, 4.5, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Agile fox body
+    ctx.fillStyle = isFlashing ? '#fef08a' : '#f97316';
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 18, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Pointed dark-tipped ears
+    ctx.fillStyle = isFlashing ? '#fef08a' : '#f97316';
+    ctx.beginPath();
+    ctx.moveTo(2, -10);
+    ctx.lineTo(7, -23);
+    ctx.lineTo(13, -9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#291206';
+    ctx.beginPath();
+    ctx.moveTo(5.5, -17);
+    ctx.lineTo(7, -23);
+    ctx.lineTo(9.5, -17);
+    ctx.closePath();
+    ctx.fill();
+
+    // Pointed muzzle
+    ctx.fillStyle = '#fffbeb';
+    ctx.beginPath();
+    ctx.moveTo(12, -4);
+    ctx.lineTo(25, 2);
+    ctx.lineTo(12, 7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Nose & keen eyes
+    ctx.fillStyle = '#1c1008';
+    ctx.beginPath();
+    ctx.arc(24, 2, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = p.state === 'windup' || p.state === 'attack' ? '#f43f5e' : '#fef08a';
+    ctx.beginPath();
+    ctx.arc(11, -3, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.kind === 'boss') {
+    // 森のヌシ (Forest King Boss)
+    // Golden antler crown
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 4.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-12, -38);
+    ctx.lineTo(-22, -56);
+    ctx.lineTo(-30, -52);
+    ctx.moveTo(-20, -49);
+    ctx.lineTo(-14, -58);
+    ctx.moveTo(12, -38);
+    ctx.lineTo(22, -56);
+    ctx.lineTo(30, -52);
+    ctx.moveTo(20, -49);
+    ctx.lineTo(14, -58);
+    ctx.stroke();
+
+    // Broad ears
+    ctx.fillStyle = isFlashing ? '#fef08a' : '#3b2314';
+    ctx.strokeStyle = '#140b05';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(-22, -34, 12, 0, Math.PI * 2);
+    ctx.arc(22, -34, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Massive dark furred body
+    ctx.fillStyle = isFlashing ? '#fef08a' : '#2e1a10';
+    ctx.beginPath();
+    ctx.arc(0, 0, 48, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Crimson scar band
+    ctx.strokeStyle = '#e11d48';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-14, -22);
+    ctx.lineTo(6, -8);
+    ctx.stroke();
+
+    // Muzzle & fangs
+    ctx.fillStyle = '#7c5338';
+    ctx.strokeStyle = '#140b05';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.ellipse(20, 6, 17, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#fef3c7';
+    ctx.beginPath();
+    ctx.moveTo(18, 14);
+    ctx.lineTo(22, 6);
+    ctx.lineTo(25, 14);
+    ctx.closePath();
+    ctx.fill();
+
+    // Glowing crimson eyes
+    ctx.fillStyle = '#f43f5e';
+    ctx.beginPath();
+    ctx.arc(15, -10, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#140b05';
+    ctx.beginPath();
+    ctx.arc(31, 4, 5, 0, Math.PI * 2);
     ctx.fill();
   } else {
     // Bear

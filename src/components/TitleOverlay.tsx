@@ -1,5 +1,6 @@
 import React from 'react';
 import { DifficultyMode } from '../game/types';
+import { CharacterGuide } from './CharacterGuide';
 
 interface TitleOverlayProps {
   difficulty: DifficultyMode;
@@ -15,24 +16,24 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onStart,
 }) => {
   return (
-    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between">
-      {/* Calm woodland shadow scrim on left third so typography stays crisp without blurring the live forest */}
+    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between overflow-y-auto">
+      {/* Calm woodland shadow scrim so typography stays crisp without blurring the live forest */}
       <div
-        className="absolute inset-0 pointer-events-none"
+        className="fixed inset-0 pointer-events-none"
         style={{
           background:
-            'linear-gradient(95deg, rgba(16, 25, 16, 0.90) 0%, rgba(16, 25, 16, 0.68) 44%, rgba(16, 25, 16, 0.14) 100%)',
+            'linear-gradient(95deg, rgba(16, 25, 16, 0.90) 0%, rgba(16, 25, 16, 0.68) 48%, rgba(16, 25, 16, 0.24) 100%)',
         }}
       />
 
-      {/* Main Title Anchor */}
-      <div className="relative z-10 flex-1 flex items-center px-8 md:px-16 max-w-2xl">
-        <div className="pointer-events-auto flex flex-col items-start gap-6">
+      {/* Main Title & Character Guide Container */}
+      <div className="relative z-10 flex-1 w-full max-w-6xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6 lg:gap-10 px-5 sm:px-8 md:px-14 py-6 sm:py-8">
+        <div className="pointer-events-auto flex flex-col items-start gap-5 max-w-xl">
           {/* Bespoke Inline SVG Acorn Crest & Display Title Lockup */}
           <div className="flex items-center gap-4">
             <svg
               viewBox="0 0 64 64"
-              className="w-16 h-16 shrink-0 drop-shadow-[0_4px_10px_rgba(0,0,0,0.55)]"
+              className="w-14 h-14 sm:w-16 sm:h-16 shrink-0 drop-shadow-[0_4px_10px_rgba(0,0,0,0.55)]"
               aria-hidden="true"
             >
               <path
@@ -63,17 +64,17 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               <circle cx="37.2" cy="38.2" r="0.9" fill="#ffffff" />
             </svg>
             <div>
-              <h1 className="font-display text-4xl sm:text-5xl font-black tracking-tight text-[#fef3c7] hud-text-stroke leading-tight">
+              <h1 className="font-display text-3xl sm:text-5xl font-black tracking-tight text-[#fef3c7] hud-text-stroke leading-tight">
                 どんぐりパニック！
               </h1>
-              <p className="font-display text-lg sm:text-xl font-bold text-[#fbbf24] mt-0.5">
+              <p className="font-display text-base sm:text-xl font-bold text-[#fbbf24] mt-0.5">
                 〜森の逃走劇〜
               </p>
             </div>
           </div>
 
-          <p className="text-base sm:text-lg text-[#e7e0cc] leading-relaxed max-w-md">
-            50匹のどんぐりをひとつの群れで操り、次々と襲いかかるリス・イノシシ・カラス・クマから1匹でも多く逃げ切れ。
+          <p className="text-sm sm:text-base text-[#e7e0cc] leading-relaxed max-w-lg">
+            50匹のどんぐりをひとつの群れで操り、リス・イノシシ・カラス・クマに加え、逃げ先を読む先読みキツネやボス「森のヌシ」から1匹でも多く逃げ切れ。天使・ぴんく・侍などレアどんぐりも力を貸してくれるぞ。
           </p>
 
           {/* Difficulty Selection */}
@@ -127,12 +128,16 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             )}
           </div>
         </div>
+
+        {/* Character & Predator Roster */}
+        <CharacterGuide />
       </div>
 
       {/* Flat inline bottom control hint */}
-      <div className="relative z-10 px-8 md:px-16 pb-6 text-xs sm:text-sm text-[#d6cba8]/90">
-        WASD / 矢印・ドラッグ: 群れ移動 · Space: ダッシュ · Shift: 密集陣形 · F: 衝撃波 · Esc: ポーズ
+      <div className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-8 md:px-14 pb-5 text-xs sm:text-sm text-[#d6cba8]/90">
+        PC: WASD/矢印・クリック長押し · Space: ダッシュ · Shift: 密集 · F: 衝撃波 ｜ スマホ: 左スティック＆画面長押し移動 · 右ボタンでアクション
       </div>
     </div>
   );
 };
+

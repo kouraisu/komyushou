@@ -1,10 +1,12 @@
 import React from 'react';
 import { Volume2, VolumeX, Pause, RotateCcw } from 'lucide-react';
 import { EXTRACTION_START_TIME, HudSnapshot } from '../game/types';
+import { MobileControls } from './MobileControls';
 
 interface GameHudProps {
   hud: HudSnapshot;
   muted: boolean;
+  isMobileControls: boolean;
   dashBarRef: React.RefObject<HTMLDivElement | null>;
   shockBarRef: React.RefObject<HTMLDivElement | null>;
   huddleBarRef: React.RefObject<HTMLDivElement | null>;
@@ -12,6 +14,7 @@ interface GameHudProps {
   onToggleMute: () => void;
   onPause: () => void;
   onRestart: () => void;
+  onStickChange: (x: number, y: number) => void;
   onTriggerDash: () => void;
   onTriggerShockwave: () => void;
   onToggleHuddle: (active: boolean) => void;
@@ -20,6 +23,7 @@ interface GameHudProps {
 export const GameHud: React.FC<GameHudProps> = ({
   hud,
   muted,
+  isMobileControls,
   dashBarRef,
   shockBarRef,
   huddleBarRef,
@@ -27,6 +31,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onToggleMute,
   onPause,
   onRestart,
+  onStickChange,
   onTriggerDash,
   onTriggerShockwave,
   onToggleHuddle,
@@ -88,8 +93,20 @@ export const GameHud: React.FC<GameHudProps> = ({
 
         {/* Top-Center: Wave & Timer */}
         <div className="wood-plaque rounded-lg px-2.5 py-1.5 sm:px-5 sm:py-2 flex flex-col items-center sm:min-w-[170px] shrink-0">
-          <div className="text-[10px] sm:text-xs font-bold text-[#fbbf24] whitespace-nowrap">
-            {hud.extractionActive ? '脱出の巣穴 開放中' : `第${hud.wave}波 · 逃げ切れ`}
+          <div
+            className={`text-[10px] sm:text-xs font-bold whitespace-nowrap ${
+              hud.extractionActive
+                ? 'text-[#6ee7b7]'
+                : hud.bossActive
+                ? 'text-[#fda4af]'
+                : 'text-[#fbbf24]'
+            }`}
+          >
+            {hud.extractionActive
+              ? '脱出の巣穴 開放中'
+              : hud.bossActive
+              ? 'ボス戦 · 攻撃をよけ続けろ'
+              : `第${hud.wave}波 · 逃げ切れ`}
           </div>
           <div className="flex items-baseline gap-1 sm:gap-1.5 mt-0.5">
             <span className="text-[10px] sm:text-[11px] text-[#d6cba8] whitespace-nowrap">
@@ -148,89 +165,102 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       </div>
 
-      {/* Bottom-Left: Action Gauges (also clickable for mouse/touch) */}
-      <div className="flex items-end justify-between gap-3">
-        <div className="pointer-events-auto flex flex-wrap items-center gap-2 sm:gap-2.5">
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onTriggerDash();
-            }}
-            className="wood-plaque rounded-lg px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-left min-w-[112px] sm:min-w-[136px] cursor-pointer hover:border-[#fbbf24] transition-colors"
-          >
-            <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs font-bold text-[#fef3c7] whitespace-nowrap">
-              <span>一斉ダッシュ</span>
-              <span className="font-mono-num text-[10px] sm:text-[11px] text-[#fbbf24]">[Space]</span>
-            </div>
-            <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#120e0a] overflow-hidden">
-              <div
-                ref={dashBarRef}
-                className="h-full w-full bg-[#fbbf24] origin-left"
-                style={{ transform: `scaleX(${hud.dashReadyRatio})` }}
-              />
-            </div>
-          </button>
+      {/* Bottom Controls: Mobile Stick + Action Cluster OR Desktop Action Gauges */}
+      {isMobileControls ? (
+        <MobileControls
+          hud={hud}
+          dashBarRef={dashBarRef}
+          shockBarRef={shockBarRef}
+          huddleBarRef={huddleBarRef}
+          onStickChange={onStickChange}
+          onTriggerDash={onTriggerDash}
+          onTriggerShockwave={onTriggerShockwave}
+          onToggleHuddle={onToggleHuddle}
+        />
+      ) : (
+        <div className="flex items-end justify-between gap-3">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-2 sm:gap-2.5">
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onTriggerDash();
+              }}
+              className="wood-plaque rounded-lg px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-left min-w-[112px] sm:min-w-[136px] cursor-pointer hover:border-[#fbbf24] transition-colors"
+            >
+              <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs font-bold text-[#fef3c7] whitespace-nowrap">
+                <span>一斉ダッシュ</span>
+                <span className="font-mono-num text-[10px] sm:text-[11px] text-[#fbbf24]">[Space]</span>
+              </div>
+              <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#120e0a] overflow-hidden">
+                <div
+                  ref={dashBarRef}
+                  className="h-full w-full bg-[#fbbf24] origin-left"
+                  style={{ transform: `scaleX(${hud.dashReadyRatio})` }}
+                />
+              </div>
+            </button>
 
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onTriggerShockwave();
-            }}
-            className="wood-plaque rounded-lg px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-left min-w-[116px] sm:min-w-[136px] cursor-pointer hover:border-[#fbbf24] transition-colors"
-          >
-            <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs font-bold text-[#fef3c7] whitespace-nowrap">
-              <span>どんぐり衝撃波</span>
-              <span className="font-mono-num text-[10px] sm:text-[11px] text-[#fde047]">[F]</span>
-            </div>
-            <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#120e0a] overflow-hidden">
-              <div
-                ref={shockBarRef}
-                className="h-full w-full bg-[#fde047] origin-left"
-                style={{ transform: `scaleX(${hud.shockwaveReadyRatio})` }}
-              />
-            </div>
-          </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onTriggerShockwave();
+              }}
+              className="wood-plaque rounded-lg px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-left min-w-[116px] sm:min-w-[136px] cursor-pointer hover:border-[#fbbf24] transition-colors"
+            >
+              <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs font-bold text-[#fef3c7] whitespace-nowrap">
+                <span>どんぐり衝撃波</span>
+                <span className="font-mono-num text-[10px] sm:text-[11px] text-[#fde047]">[F]</span>
+              </div>
+              <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#120e0a] overflow-hidden">
+                <div
+                  ref={shockBarRef}
+                  className="h-full w-full bg-[#fde047] origin-left"
+                  style={{ transform: `scaleX(${hud.shockwaveReadyRatio})` }}
+                />
+              </div>
+            </button>
 
-          <button
-            type="button"
-            tabIndex={-1}
-            onPointerDown={() => onToggleHuddle(true)}
-            onPointerUp={() => onToggleHuddle(false)}
-            onPointerLeave={() => onToggleHuddle(false)}
-            className={`wood-plaque rounded-lg px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-left min-w-[116px] sm:min-w-[136px] cursor-pointer transition-colors ${
-              hud.huddling
-                ? 'border-[#fbbf24] bg-[#452b12]/90'
-                : hud.huddleOverheated
-                ? 'border-[#fb7185] bg-[#3b151a]/90'
-                : ''
-            }`}
-          >
-            <div className="flex items-center justify-between gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-bold text-[#fef3c7] whitespace-nowrap">
-              <span>{hud.huddleOverheated ? '密集息切れ' : '密集陣形'}</span>
-              <span className="font-mono-num text-[10px] sm:text-[11px] text-[#d6cba8]">[Shift]</span>
-            </div>
-            <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#120e0a] overflow-hidden">
-              <div
-                ref={huddleBarRef}
-                className={`h-full w-full origin-left ${
-                  hud.huddleOverheated ? 'bg-[#fb7185]' : 'bg-[#fb923c]'
-                }`}
-                style={{ transform: `scaleX(${hud.huddleEnergy})` }}
-              />
-            </div>
-          </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              onPointerDown={() => onToggleHuddle(true)}
+              onPointerUp={() => onToggleHuddle(false)}
+              onPointerLeave={() => onToggleHuddle(false)}
+              className={`wood-plaque rounded-lg px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-left min-w-[116px] sm:min-w-[136px] cursor-pointer transition-colors ${
+                hud.huddling
+                  ? 'border-[#fbbf24] bg-[#452b12]/90'
+                  : hud.huddleOverheated
+                  ? 'border-[#fb7185] bg-[#3b151a]/90'
+                  : ''
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-bold text-[#fef3c7] whitespace-nowrap">
+                <span>{hud.huddleOverheated ? '密集息切れ' : '密集陣形'}</span>
+                <span className="font-mono-num text-[10px] sm:text-[11px] text-[#d6cba8]">[Shift]</span>
+              </div>
+              <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#120e0a] overflow-hidden">
+                <div
+                  ref={huddleBarRef}
+                  className={`h-full w-full origin-left ${
+                    hud.huddleOverheated ? 'bg-[#fb7185]' : 'bg-[#fb923c]'
+                  }`}
+                  style={{ transform: `scaleX(${hud.huddleEnergy})` }}
+                />
+              </div>
+            </button>
+          </div>
+
+          <div className="wood-plaque rounded-lg px-3.5 py-2 text-xs text-[#d6cba8] hidden sm:block whitespace-nowrap">
+            <span>捕食被害</span>
+            <span className="mx-1.5 text-[#8c6d46]">·</span>
+            <span className="font-mono-num font-bold text-[#fda4af]">{hud.eatenAcorns}匹</span>
+          </div>
         </div>
-
-        <div className="wood-plaque rounded-lg px-3.5 py-2 text-xs text-[#d6cba8] hidden sm:block whitespace-nowrap">
-          <span>捕食被害</span>
-          <span className="mx-1.5 text-[#8c6d46]">·</span>
-          <span className="font-mono-num font-bold text-[#fda4af]">{hud.eatenAcorns}匹</span>
-        </div>
-      </div>
+      )}
     </div>
   );
 };

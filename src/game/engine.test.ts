@@ -218,3 +218,106 @@ test('tight huddle slows movement, blocks dash, drains stamina to overheat, and 
   simHuddle.step(1 / 60, neutralInput({ huddle: true }));
   assert.equal(simHuddle.eatenAcorns, 6);
 });
+
+test('predictive fox intercepts escape path, surges near corners, and contact-eats', () => {
+  const sim = new GameSimulation();
+  sim.startRun('normal');
+
+  // Move swarm right to build rightward velocity
+  for (let i = 0; i < 20; i++) {
+    sim.step(1 / 60, neutralInput({ right: true }));
+  }
+  const c = sim.getSwarmCentroid();
+  const fox = sim.spawnPredator('fox', c.x, c.y - 220);
+  sim.step(1 / 60, neutralInput({ right: true }));
+  // Fox should steer ahead (positive x velocity) toward predicted path
+  assert.ok(fox.vx > 20);
+
+  // Corner camping triggers speed boost (>290 px/s)
+  sim.guideX = 120;
+  sim.guideY = 120;
+  for (const a of sim.acorns) {
+    a.x = 120;
+    a.y = 120;
+    a.variant = 'normal';
+    a.shield = 0;
+  }
+  const cornerFox = sim.spawnPredator('fox', 520, 520);
+  sim.step(1 / 60, neutralInput());
+  assert.ok(Math.hypot(cornerFox.vx, cornerFox.vy) > 330);
+
+  // Contact during hunt eats an acorn
+  const contactFox = sim.spawnPredator('fox', 120, 120);
+  sim.step(1 / 60, neutralInput());
+  assert.ok(contactFox.eatenCount >= 1);
+  assert.equal(contactFox.state, 'chew');
+});
+
+test('boss spawns at 40s, cycles charge/stomp/barrage patterns, and barrage hazard zones detonate', () => {
+  const sim = new GameSimulation();
+  sim.startRun('normal');
+  sim.elapsedTime = 39.98;
+  sim.step(0.03, neutralInput());
+
+  assert.equal(sim.bossSpawned, true);
+  const boss = sim.predators.find((p) => p.kind === 'boss');
+  assert.ok(boss);
+  assert.equal(sim.getHudSnapshot().bossActive, true);
+
+  // Force boss barrage execution to spawn HazardZones
+  const c = sim.getSwarmCentroid();
+  boss.bossPattern = 'barrage';
+  boss.state = 'windup';
+  boss.stateTimer = 0.01;
+  sim.step(0.02, neutralInput());
+
+  assert.ok(sim.hazardZones.length === 5);
+
+  // Place a vulnerable acorn inside the first hazard zone and let it detonate
+  const hz = sim.hazardZones[0];
+  const victim = sim.acorns.find((a) => a.variant === 'normal' && a.alive)!;
+  victim.x = hz.x;
+  victim.y = hz.y;
+  victim.invulnTimer = 0;
+  const eatenBefore = sim.eatenAcorns;
+
+  for (let i = 0; i < 65; i++) {
+    sim.step(0.02, neutralInput());
+  }
+  assert.ok(sim.eatenAcorns > eatenBefore);
+});
+
+test('virtual analog stick and canvas hold steer swarm in pressed direction', () => {
+  const sim = new GameSimulation();
+  sim.startRun('normal');
+  const startGuideX = sim.guideX;
+  const start = sim.getSwarmCentroid();
+
+  // Tiny deadzone jitter should not move guide
+  sim.step(1 / 60, neutralInput({ stickX: 0.04, stickY: -0.04 }));
+  assert.equal(sim.guideX, startGuideX);
+
+  // Diagonal stick down-right moves swarm cleanly
+  for (let i = 0; i < 30; i++) {
+    sim.step(1 / 60, neutralInput({ stickX: 0.8, stickY: 0.6 }));
+  }
+  const mid = sim.getSwarmCentroid();
+  assert.ok(mid.x > start.x + 80);
+  assert.ok(mid.y > start.y + 60);
+
+  // Holding pointer/touch left of swarm steers swarm left
+  for (let i = 0; i < 30; i++) {
+    sim.step(
+      1 / 60,
+      neutralInput({
+        pointerActive: true,
+        pointerWorldX: sim.guideX - 240,
+        pointerWorldY: sim.guideY,
+      })
+    );
+  }
+  const end = sim.getSwarmCentroid();
+  assert.ok(end.x < mid.x - 80);
+});
+
+

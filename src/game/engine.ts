@@ -10,6 +10,7 @@ import {
   FloatingText,
   GameOutcome,
   GamePhase,
+  HazardZone,
   HudSnapshot,
   INITIAL_ACORN_COUNT,
   InputState,
@@ -139,6 +140,7 @@ export class GameSimulation {
   public obstacles: Obstacle[] = createArenaObstacles();
   public acorns: Acorn[] = [];
   public predators: Predator[] = [];
+  public hazardZones: HazardZone[] = [];
   public strays: StrayAcorn[] = [];
   public gate: SanctuaryGate = {
     active: false,
@@ -161,6 +163,7 @@ export class GameSimulation {
   public elapsedTime = 0;
   public extractionTimeLeft = EXTRACTION_DURATION;
   public wave = 1;
+  public bossSpawned = false;
   public titlePanTime = 0;
 
   public dashTimer = 0;
@@ -186,6 +189,8 @@ export class GameSimulation {
   private nextEntityId = 1;
   private spawnTimer = 1.4;
   private straySpawnTimer = 6.0;
+  private swarmVx = 0;
+  private swarmVy = 0;
   private callbacks: SimCallbacks;
 
   constructor(callbacks: SimCallbacks = {}, initialBestScore = 0) {
@@ -227,14 +232,18 @@ export class GameSimulation {
     this.obstacles = createArenaObstacles();
     this.acorns = [];
     this.predators = [];
+    this.hazardZones = [];
     this.strays = [];
     this.guideX = ARENA_WIDTH / 2;
     this.guideY = ARENA_HEIGHT / 2;
     this.cameraX = this.guideX;
     this.cameraY = this.guideY;
+    this.swarmVx = 0;
+    this.swarmVy = 0;
     this.elapsedTime = 0;
     this.extractionTimeLeft = EXTRACTION_DURATION;
     this.wave = 1;
+    this.bossSpawned = false;
     this.dashTimer = 0;
     this.dashCooldown = 0;
     this.dashBufferTimer = 0;
@@ -375,6 +384,8 @@ export class GameSimulation {
       boar: { radius: 27 },
       crow: { radius: 20 },
       bear: { radius: 36 },
+      fox: { radius: 21 },
+      boss: { radius: 50 },
     };
     const predator: Predator = {
       id: this.nextEntityId++,
@@ -386,7 +397,7 @@ export class GameSimulation {
       radius: configs[kind].radius,
       facing: 0,
       state: 'hunt',
-      stateTimer: 0,
+      stateTimer: kind === 'boss' ? 0.7 : 0,
       targetX: x,
       targetY: y,
       dirX: 1,
@@ -398,6 +409,8 @@ export class GameSimulation {
       scaleY: 1,
       hasToken: false,
       orbitAngle: Math.random() * Math.PI * 2,
+      bossPattern: kind === 'boss' ? 'charge' : undefined,
+      bossStep: kind === 'boss' ? 0 : undefined,
     };
     this.predators.push(predator);
     return predator;
@@ -510,7 +523,7 @@ export class GameSimulation {
       this.triggerShockwave();
     }
 
-    // Guide steering (WASD/Arrows take priority, else pointer drag)
+    // Guide steering (Keyboard -> Virtual Stick -> Canvas Press/Drag Hold)
     let moveX = (input.right ? 1 : 0) - (input.left ? 1 : 0);
     let moveY = (input.down ? 1 : 0) - (input.up ? 1 : 0);
 
@@ -518,6 +531,15 @@ export class GameSimulation {
       const len = Math.hypot(moveX, moveY) || 1;
       moveX /= len;
       moveY /= len;
+    } else if (
+      input.stickX !== undefined &&
+      input.stickY !== undefined &&
+      Math.hypot(input.stickX, input.stickY) > 0.1
+    ) {
+      const mag = Math.hypot(input.stickX, input.stickY);
+      const scale = Math.min(1, Math.max(0.45, mag));
+      moveX = (input.stickX / mag) * scale;
+      moveY = (input.stickY / mag) * scale;
     } else if (input.pointerActive) {
       const dx = input.pointerWorldX - this.guideX;
       const dy = input.pointerWorldY - this.guideY;
@@ -529,6 +551,8 @@ export class GameSimulation {
     }
 
     // Huddling carries a substantial speed penalty (0.67x)
+    const prevGuideX = this.guideX;
+    const prevGuideY = this.guideY;
     const baseSpeed = this.huddling ? 250 : 375;
     const speed = this.dashTimer > 0 ? baseSpeed * 1.9 : baseSpeed;
     this.guideX += moveX * speed * dt;
@@ -538,10 +562,19 @@ export class GameSimulation {
     this.guideX = pushedGuide.x;
     this.guideY = pushedGuide.y;
 
+    if (dt > 0) {
+      const instVx = (this.guideX - prevGuideX) / dt;
+      const instVy = (this.guideY - prevGuideY) / dt;
+      const velLerp = Math.min(1, dt * 8);
+      this.swarmVx += (instVx - this.swarmVx) * velLerp;
+      this.swarmVy += (instVy - this.swarmVy) * velLerp;
+    }
+
     this.updateWaveAndSpawning(dt);
     this.updateAcorns(dt, true);
     this.updateStrayAcorns(dt);
     this.updatePredators(dt);
+    this.updateHazardZones(dt);
     this.updateGateAndOutcome(dt);
 
     const centroid = this.getSwarmCentroid();
@@ -594,10 +627,11 @@ export class GameSimulation {
       if (dist <= stunRadius + p.radius) {
         const nx = dist > 0.001 ? dx / dist : 1;
         const ny = dist > 0.001 ? dy / dist : 0;
-        p.vx = nx * 360;
-        p.vy = ny * 360;
+        const knock = p.kind === 'boss' ? 140 : 360;
+        p.vx = nx * knock;
+        p.vy = ny * knock;
         p.state = 'stunned';
-        p.stateTimer = 1.05;
+        p.stateTimer = p.kind === 'boss' ? 0.35 : 1.05;
         p.hasToken = false;
         p.flashTimer = 0.14;
         stunnedAny = true;
@@ -628,10 +662,19 @@ export class GameSimulation {
   private updateWaveAndSpawning(dt: number): void {
     if (this.elapsedTime < 20) {
       this.wave = 1;
-    } else if (this.elapsedTime < 42) {
+    } else if (this.elapsedTime < 40) {
       this.wave = 2;
     } else {
       this.wave = 3;
+    }
+
+    if (this.elapsedTime >= 40 && !this.bossSpawned) {
+      this.bossSpawned = true;
+      this.spawnPredatorAtEdge('boss');
+      const centroid = this.getSwarmCentroid();
+      this.spawnFloatingText(centroid.x, centroid.y - 45, '森のヌシ出現！よけ続けろ！', '#fda4af');
+      this.trauma = Math.min(1, this.trauma + 0.45);
+      this.callbacks.onGateOpen?.();
     }
 
     if (!this.gate.active && this.elapsedTime >= EXTRACTION_START_TIME) {
@@ -639,27 +682,32 @@ export class GameSimulation {
     }
 
     const hardBonus = this.difficulty === 'hard' ? 2 : 0;
-    const maxPredators =
-      this.wave === 1 ? 5 + hardBonus : this.wave === 2 ? 8 + hardBonus : 11 + hardBonus;
+    const nonBossCount = this.predators.filter((p) => p.kind !== 'boss').length;
+    const maxNonBoss =
+      this.wave === 1 ? 5 + hardBonus : this.wave === 2 ? 8 + hardBonus : 4 + hardBonus;
     const spawnInterval =
-      this.wave === 1 ? 4.8 : this.wave === 2 ? 3.5 : 2.8;
+      this.wave === 1 ? 4.8 : this.wave === 2 ? 3.5 : 3.4;
 
     this.spawnTimer -= dt;
-    if (this.spawnTimer <= 0 && this.predators.length < maxPredators) {
+    if (this.spawnTimer <= 0 && nonBossCount < maxNonBoss) {
       this.spawnTimer = this.difficulty === 'hard' ? spawnInterval * 0.8 : spawnInterval;
       const roll = Math.random();
       let kind: PredatorKind = 'squirrel';
       if (this.wave === 1) {
-        kind = roll < 0.7 ? 'squirrel' : 'boar';
+        if (this.elapsedTime >= 10 && roll < 0.35) kind = 'fox';
+        else if (roll < 0.72) kind = 'squirrel';
+        else kind = 'boar';
       } else if (this.wave === 2) {
-        if (roll < 0.42) kind = 'squirrel';
-        else if (roll < 0.72) kind = 'boar';
-        else if (roll < 0.92) kind = 'crow';
+        if (roll < 0.25) kind = 'squirrel';
+        else if (roll < 0.48) kind = 'boar';
+        else if (roll < 0.72) kind = 'crow';
+        else if (roll < 0.9) kind = 'fox';
         else kind = 'bear';
       } else {
-        if (roll < 0.34) kind = 'squirrel';
-        else if (roll < 0.6) kind = 'boar';
-        else if (roll < 0.84) kind = 'crow';
+        if (roll < 0.22) kind = 'squirrel';
+        else if (roll < 0.44) kind = 'boar';
+        else if (roll < 0.72) kind = 'fox';
+        else if (roll < 0.9) kind = 'crow';
         else kind = 'bear';
       }
       this.spawnPredatorAtEdge(kind);
@@ -912,14 +960,15 @@ export class GameSimulation {
         // Katana counter-stuns attacking predator on contact!
         if (a.variant === 'katana' && attacker && attacker.state !== 'stunned') {
           attacker.state = 'stunned';
-          attacker.stateTimer = 1.3;
+          attacker.stateTimer = attacker.kind === 'boss' ? 0.35 : 1.3;
           attacker.hasToken = false;
           attacker.flashTimer = 0.16;
           const dx = attacker.x - a.x;
           const dy = attacker.y - a.y;
           const len = Math.hypot(dx, dy) || 1;
-          attacker.vx = (dx / len) * 240;
-          attacker.vy = (dy / len) * 240;
+          const knock = attacker.kind === 'boss' ? 110 : 240;
+          attacker.vx = (dx / len) * knock;
+          attacker.vy = (dy / len) * knock;
           this.spawnFloatingText(attacker.x, attacker.y - attacker.radius - 10, '斬ッ!', '#ef4444');
         }
 
@@ -1015,6 +1064,9 @@ export class GameSimulation {
         p.y = resolved.y;
         if (p.stateTimer <= 0) {
           p.state = 'hunt';
+          if (p.kind === 'boss') {
+            p.stateTimer = 0.65;
+          }
         }
         continue;
       }
@@ -1026,6 +1078,9 @@ export class GameSimulation {
         p.gaitPhase += dt * 18;
         if (p.stateTimer <= 0) {
           p.state = 'hunt';
+          if (p.kind === 'boss') {
+            p.stateTimer = 0.65;
+          }
         }
         continue;
       }
@@ -1042,6 +1097,10 @@ export class GameSimulation {
         this.updateBoar(p, dt, aliveList, centroid, speedScale);
       } else if (p.kind === 'crow') {
         this.updateCrow(p, dt, aliveList, centroid, speedScale);
+      } else if (p.kind === 'fox') {
+        this.updateFox(p, dt, aliveList, centroid, speedScale);
+      } else if (p.kind === 'boss') {
+        this.updateBoss(p, dt, centroid, speedScale);
       } else {
         this.updateBear(p, dt, centroid, speedScale);
       }
@@ -1320,6 +1379,324 @@ export class GameSimulation {
     }
   }
 
+  private updateFox(
+    p: Predator,
+    dt: number,
+    aliveList: Acorn[],
+    centroid: Vec2,
+    speedScale: number
+  ): void {
+    const predicted = clampToArena(
+      {
+        x: centroid.x + this.swarmVx * 0.55,
+        y: centroid.y + this.swarmVy * 0.55,
+      },
+      p.radius
+    );
+
+    const nearCornerOrEdge =
+      centroid.x < ARENA_MARGIN + 175 ||
+      centroid.x > ARENA_WIDTH - ARENA_MARGIN - 175 ||
+      centroid.y < ARENA_MARGIN + 175 ||
+      centroid.y > ARENA_HEIGHT - ARENA_MARGIN - 175;
+    const cornerMult = nearCornerOrEdge ? 1.28 : 1.0;
+
+    if (p.state === 'hunt') {
+      const dx = predicted.x - p.x;
+      const dy = predicted.y - p.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const spd = 290 * speedScale * cornerMult;
+      p.vx = (dx / dist) * spd;
+      p.vy = (dy / dist) * spd;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.facing = Math.atan2(p.vy, p.vx);
+      p.gaitPhase += Math.hypot(p.vx, p.vy) * dt * 0.09;
+
+      const res = resolveObstaclePush({ x: p.x, y: p.y }, p.radius, this.obstacles);
+      p.x = res.x;
+      p.y = res.y;
+
+      // Contact-eat any acorn the fox brushes past while flanking
+      const contactAte = this.tryEatAcornsInRadius(p.x, p.y, p.radius + 3, 1, p);
+      if (contactAte > 0) {
+        p.eatenCount += contactAte;
+        p.hasToken = false;
+        p.state = 'chew';
+        p.stateTimer = 0.35;
+        return;
+      }
+
+      const nearest = this.findNearestAliveAcorn(p.x, p.y, aliveList);
+      const nearestDist = nearest ? Math.hypot(nearest.x - p.x, nearest.y - p.y) : Infinity;
+      if (
+        (dist <= 190 || nearestDist <= 150) &&
+        this.getActiveAttackTokenCount() < this.getMaxAttackTokens()
+      ) {
+        const aimX = dist <= 190 ? predicted.x : nearest!.x;
+        const aimY = dist <= 190 ? predicted.y : nearest!.y;
+        const adx = aimX - p.x;
+        const ady = aimY - p.y;
+        const ad = Math.hypot(adx, ady) || 1;
+        p.state = 'windup';
+        p.stateTimer = 0.42;
+        p.hasToken = true;
+        p.targetX = aimX;
+        p.targetY = aimY;
+        p.dirX = adx / ad;
+        p.dirY = ady / ad;
+        p.facing = Math.atan2(p.dirY, p.dirX);
+        p.scaleX = 1.18;
+        p.scaleY = 0.82;
+        this.callbacks.onTelegraph?.();
+      }
+    } else if (p.state === 'windup') {
+      p.stateTimer -= dt;
+      p.vx = 0;
+      p.vy = 0;
+      // Continuously refine intercept aim slightly during windup
+      p.targetX = predicted.x;
+      p.targetY = predicted.y;
+      if (p.stateTimer <= 0) {
+        const adx = p.targetX - p.x;
+        const ady = p.targetY - p.y;
+        const ad = Math.hypot(adx, ady) || 1;
+        p.dirX = adx / ad;
+        p.dirY = ady / ad;
+        p.facing = Math.atan2(p.dirY, p.dirX);
+        p.state = 'attack';
+        p.stateTimer = 0.3;
+        const pounceSpd = 580 * speedScale * cornerMult;
+        p.vx = p.dirX * pounceSpd;
+        p.vy = p.dirY * pounceSpd;
+        p.scaleX = 1.28;
+        p.scaleY = 0.76;
+      }
+    } else if (p.state === 'attack') {
+      p.stateTimer -= dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.gaitPhase += 26 * dt;
+      const res = resolveObstaclePush({ x: p.x, y: p.y }, p.radius, this.obstacles);
+      p.x = res.x;
+      p.y = res.y;
+      const ate = this.tryEatAcornsInRadius(p.x, p.y, p.radius + 7, 2, p);
+      if (ate > 0) {
+        p.eatenCount += ate;
+        p.hasToken = false;
+        p.state = 'chew';
+        p.stateTimer = 0.45;
+      } else if (p.stateTimer <= 0) {
+        p.hasToken = false;
+        p.state = 'hunt';
+      }
+    }
+  }
+
+  private updateBoss(p: Predator, dt: number, centroid: Vec2, speedScale: number): void {
+    const pattern = p.bossPattern ?? 'charge';
+    const step = p.bossStep ?? 0;
+
+    if (p.state === 'hunt') {
+      const dx = centroid.x - p.x;
+      const dy = centroid.y - p.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const spd = 165 * speedScale;
+      p.vx = (dx / dist) * spd;
+      p.vy = (dy / dist) * spd;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.facing = Math.atan2(p.vy, p.vx);
+      p.gaitPhase += Math.hypot(p.vx, p.vy) * dt * 0.05;
+      const res = resolveObstaclePush({ x: p.x, y: p.y }, p.radius, this.obstacles);
+      p.x = res.x;
+      p.y = res.y;
+
+      p.stateTimer -= dt;
+      if (p.stateTimer <= 0) {
+        p.state = 'windup';
+        p.hasToken = true;
+        if (pattern === 'charge') {
+          const aimX = centroid.x + this.swarmVx * 0.25;
+          const aimY = centroid.y + this.swarmVy * 0.25;
+          const adx = aimX - p.x;
+          const ady = aimY - p.y;
+          const ad = Math.hypot(adx, ady) || 1;
+          p.dirX = adx / ad;
+          p.dirY = ady / ad;
+          p.facing = Math.atan2(p.dirY, p.dirX);
+          p.targetX = p.x + p.dirX * 560;
+          p.targetY = p.y + p.dirY * 560;
+          p.stateTimer = 0.62;
+        } else if (pattern === 'stomp') {
+          p.targetX = p.x;
+          p.targetY = p.y;
+          p.stateTimer = 0.85;
+          p.scaleX = 0.88;
+          p.scaleY = 1.16;
+        } else {
+          // barrage
+          p.targetX = centroid.x;
+          p.targetY = centroid.y;
+          p.stateTimer = 0.55;
+          p.scaleX = 1.12;
+          p.scaleY = 0.9;
+        }
+        this.callbacks.onTelegraph?.();
+      }
+    } else if (p.state === 'windup') {
+      p.stateTimer -= dt;
+      p.vx = 0;
+      p.vy = 0;
+      if (p.stateTimer <= 0) {
+        p.state = 'attack';
+        if (pattern === 'charge') {
+          p.stateTimer = 0.52;
+          p.vx = p.dirX * 660 * speedScale;
+          p.vy = p.dirY * 660 * speedScale;
+          p.scaleX = 1.2;
+          p.scaleY = 0.84;
+        } else if (pattern === 'stomp') {
+          p.stateTimer = 0.25;
+          p.scaleX = 1.28;
+          p.scaleY = 0.78;
+          const stompMaxEat = this.huddling ? 6 : 4;
+          const ate = this.tryEatAcornsInRadius(p.x, p.y, 200, stompMaxEat, p);
+          if (ate > 0) {
+            p.eatenCount += ate;
+          }
+          this.trauma = Math.min(1, this.trauma + 0.35);
+          for (let k = 0; k < 16; k++) {
+            const ang = (k / 16) * Math.PI * 2;
+            this.spawnParticle(
+              p.x + Math.cos(ang) * 40,
+              p.y + Math.sin(ang) * 40,
+              Math.cos(ang) * 260,
+              Math.sin(ang) * 260,
+              6,
+              0.42,
+              '#fb7185',
+              'dust'
+            );
+          }
+        } else {
+          // barrage: drop 5 telegraphed hazard rings around & ahead of swarm
+          p.stateTimer = 0.3;
+          const ahead = clampToArena(
+            {
+              x: centroid.x + this.swarmVx * 0.4,
+              y: centroid.y + this.swarmVy * 0.4,
+            },
+            62
+          );
+          const spots: Vec2[] = [ahead];
+          const baseAng = Math.atan2(this.swarmVy, this.swarmVx);
+          for (let k = 0; k < 4; k++) {
+            const ang = baseAng + (k * Math.PI) / 2 + 0.4;
+            spots.push(
+              clampToArena(
+                {
+                  x: centroid.x + Math.cos(ang) * 135,
+                  y: centroid.y + Math.sin(ang) * 135,
+                },
+                62
+              )
+            );
+          }
+          for (let k = 0; k < spots.length; k++) {
+            this.hazardZones.push({
+              id: this.nextEntityId++,
+              x: spots[k].x,
+              y: spots[k].y,
+              radius: 62,
+              timer: 0.95,
+              maxTimer: 0.95,
+              active: true,
+            });
+          }
+        }
+      }
+    } else if (p.state === 'attack') {
+      p.stateTimer -= dt;
+      if (pattern === 'charge') {
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.gaitPhase += 24 * dt;
+        const chargeMaxEat = this.huddling ? 6 : 4;
+        const ate = this.tryEatAcornsInRadius(p.x, p.y, p.radius + 8, chargeMaxEat, p);
+        if (ate > 0) {
+          p.eatenCount += ate;
+        }
+        const res = resolveObstaclePush({ x: p.x, y: p.y }, p.radius, this.obstacles);
+        p.x = res.x;
+        p.y = res.y;
+      }
+
+      if (p.stateTimer <= 0) {
+        p.hasToken = false;
+        if (pattern === 'charge') {
+          if (step === 0) {
+            p.bossStep = 1;
+            p.state = 'hunt';
+            p.stateTimer = 0.25;
+          } else {
+            p.bossStep = 0;
+            p.bossPattern = 'stomp';
+            p.state = 'chew';
+            p.stateTimer = 0.55;
+          }
+        } else if (pattern === 'stomp') {
+          p.bossStep = 0;
+          p.bossPattern = 'barrage';
+          p.state = 'chew';
+          p.stateTimer = 0.55;
+        } else {
+          p.bossStep = 0;
+          p.bossPattern = 'charge';
+          p.state = 'chew';
+          p.stateTimer = 0.65;
+        }
+      }
+    }
+  }
+
+  private updateHazardZones(dt: number): void {
+    if (this.hazardZones.length === 0) return;
+    let hasInactive = false;
+    for (let i = 0; i < this.hazardZones.length; i++) {
+      const hz = this.hazardZones[i];
+      if (!hz.active) {
+        hasInactive = true;
+        continue;
+      }
+      hz.timer -= dt;
+      if (hz.timer <= 0) {
+        hz.active = false;
+        hasInactive = true;
+        const maxEat = this.huddling ? 5 : 3;
+        this.tryEatAcornsInRadius(hz.x, hz.y, hz.radius, maxEat);
+        this.trauma = Math.min(1, this.trauma + 0.16);
+        for (let k = 0; k < 10; k++) {
+          const ang = (k / 10) * Math.PI * 2;
+          const spd = 70 + Math.random() * 140;
+          this.spawnParticle(
+            hz.x + Math.cos(ang) * 14,
+            hz.y + Math.sin(ang) * 14,
+            Math.cos(ang) * spd,
+            Math.sin(ang) * spd,
+            5,
+            0.42,
+            k % 2 === 0 ? '#f43f5e' : '#fb7185',
+            'spark'
+          );
+        }
+      }
+    }
+    if (hasInactive) {
+      this.hazardZones = this.hazardZones.filter((h) => h.active);
+    }
+  }
+
   private updateGateAndOutcome(dt: number): void {
     const aliveCount = this.getAliveAcorns().length;
 
@@ -1430,6 +1807,7 @@ export class GameSimulation {
       elapsedTime: this.elapsedTime,
       extractionTimeLeft: this.extractionTimeLeft,
       wave: this.wave,
+      bossActive: this.predators.some((p) => p.kind === 'boss'),
       extractionActive: this.gate.active,
       dashReadyRatio: Math.max(0, Math.min(1, 1 - this.dashCooldown / 2.0)),
       shockwaveReadyRatio: Math.max(0, Math.min(1, 1 - this.shockwaveCooldown / 5.5)),
