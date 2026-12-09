@@ -113,7 +113,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               ? '夜明け到来！森に朝日が差し込んだ'
               : isEndless
               ? hud.bossActive
-                ? 'エンドレス · 森のヌシ出現中'
+                ? `エンドレス · 第${hud.wave}波（ヌシ出現中）`
                 : `エンドレス · 第${hud.wave}波`
               : hud.extractionActive
               ? '脱出の巣穴 開放中'

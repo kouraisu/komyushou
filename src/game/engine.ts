@@ -127,6 +127,18 @@ export function computeScoreAndRank(
   return { score, rank };
 }
 
+export function getEndlessSpawnSettings(elapsedTime: number): {
+  spawnInterval: number;
+  maxNonBoss: number;
+  burstCount: number;
+} {
+  const t = Math.max(0, elapsedTime);
+  const spawnInterval = Math.max(0.65, Number((3.8 * Math.pow(0.84, t / 15)).toFixed(3)));
+  const maxNonBoss = 5 + Math.min(20, Math.floor(t / 12));
+  const burstCount = t >= 90 ? 2 : 1;
+  return { spawnInterval, maxNonBoss, burstCount };
+}
+
 export function createArenaObstacles(): Obstacle[] {
   const cx = ARENA_WIDTH / 2;
   const cy = ARENA_HEIGHT / 2;
@@ -828,49 +840,56 @@ export class GameSimulation {
     }
 
     const hardBonus = this.difficulty === 'hard' ? 2 : 0;
-    const endlessExtra =
-      this.difficulty === 'endless' && this.elapsedTime > 40
-        ? Math.min(6, Math.floor((this.elapsedTime - 40) / 25))
-        : 0;
+    const endlessSettings =
+      this.difficulty === 'endless' ? getEndlessSpawnSettings(this.elapsedTime) : null;
     const nonBossCount = this.predators.filter((p) => p.kind !== 'boss').length;
-    const maxNonBoss =
-      this.wave === 1
-        ? 5 + hardBonus
-        : this.wave === 2
-        ? 8 + hardBonus
-        : 4 + hardBonus + endlessExtra;
-    const spawnInterval =
-      this.difficulty === 'endless' && this.elapsedTime > 40
-        ? Math.max(1.9, 3.3 - (this.elapsedTime - 40) * 0.015)
-        : this.wave === 1
-        ? 4.8
-        : this.wave === 2
-        ? 3.5
-        : 3.4;
+    const maxNonBoss = endlessSettings
+      ? endlessSettings.maxNonBoss
+      : this.wave === 1
+      ? 5 + hardBonus
+      : this.wave === 2
+      ? 8 + hardBonus
+      : 4 + hardBonus;
+    const spawnInterval = endlessSettings
+      ? endlessSettings.spawnInterval
+      : this.wave === 1
+      ? 4.8
+      : this.wave === 2
+      ? 3.5
+      : 3.4;
+
+    if (endlessSettings) {
+      this.spawnTimer = Math.min(this.spawnTimer, spawnInterval);
+    }
 
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0 && nonBossCount < maxNonBoss) {
       this.spawnTimer = this.difficulty === 'hard' ? spawnInterval * 0.8 : spawnInterval;
-      const roll = Math.random();
-      let kind: PredatorKind = 'squirrel';
-      if (this.wave === 1) {
-        if (this.elapsedTime >= 10 && roll < 0.35) kind = 'fox';
-        else if (roll < 0.72) kind = 'squirrel';
-        else kind = 'boar';
-      } else if (this.wave === 2) {
-        if (roll < 0.25) kind = 'squirrel';
-        else if (roll < 0.48) kind = 'boar';
-        else if (roll < 0.72) kind = 'crow';
-        else if (roll < 0.9) kind = 'fox';
-        else kind = 'bear';
-      } else {
-        if (roll < 0.22) kind = 'squirrel';
-        else if (roll < 0.44) kind = 'boar';
-        else if (roll < 0.72) kind = 'fox';
-        else if (roll < 0.9) kind = 'crow';
-        else kind = 'bear';
+      const toSpawn = endlessSettings
+        ? Math.min(endlessSettings.burstCount, maxNonBoss - nonBossCount)
+        : 1;
+      for (let s = 0; s < toSpawn; s++) {
+        const roll = Math.random();
+        let kind: PredatorKind = 'squirrel';
+        if (this.wave === 1) {
+          if (this.elapsedTime >= 10 && roll < 0.35) kind = 'fox';
+          else if (roll < 0.72) kind = 'squirrel';
+          else kind = 'boar';
+        } else if (this.wave === 2) {
+          if (roll < 0.25) kind = 'squirrel';
+          else if (roll < 0.48) kind = 'boar';
+          else if (roll < 0.72) kind = 'crow';
+          else if (roll < 0.9) kind = 'fox';
+          else kind = 'bear';
+        } else {
+          if (roll < 0.22) kind = 'squirrel';
+          else if (roll < 0.44) kind = 'boar';
+          else if (roll < 0.72) kind = 'fox';
+          else if (roll < 0.9) kind = 'crow';
+          else kind = 'bear';
+        }
+        this.spawnPredatorAtEdge(kind);
       }
-      this.spawnPredatorAtEdge(kind);
     }
 
     this.straySpawnTimer -= dt;

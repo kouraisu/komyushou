@@ -5,6 +5,7 @@ import {
   clampToArena,
   computeFormationOffset,
   computeScoreAndRank,
+  getEndlessSpawnSettings,
   resolveObstaclePush,
 } from './engine';
 import { ARENA_HEIGHT, ARENA_WIDTH, EXTRACTION_START_TIME, INITIAL_ACORN_COUNT, InputState } from './types';
@@ -511,6 +512,44 @@ test('surviving extraction timer outside burrow triggers special dawn victory cu
   const burrowScore = computeScoreAndRank(0, INITIAL_ACORN_COUNT, 90, 'victory', 'normal', 0, 'burrow').score;
   assert.ok(dawnScore > burrowScore);
 });
+
+test('endless mode increases predator spawn frequency and max count over time', () => {
+  const early = getEndlessSpawnSettings(10);
+  const mid = getEndlessSpawnSettings(50);
+  const late = getEndlessSpawnSettings(100);
+
+  assert.ok(mid.spawnInterval < early.spawnInterval);
+  assert.ok(late.spawnInterval < mid.spawnInterval);
+  assert.ok(mid.maxNonBoss > early.maxNonBoss);
+  assert.ok(late.maxNonBoss > mid.maxNonBoss);
+  assert.equal(early.burstCount, 1);
+  assert.equal(late.burstCount, 2);
+
+  // Verify live simulation spawns predators faster at 100s than at 10s
+  const simEarly = new GameSimulation();
+  simEarly.startRun('endless');
+  for (const a of simEarly.acorns) a.invulnTimer = 999;
+  simEarly.elapsedTime = 10;
+  const earlyInitialCount = simEarly.predators.length;
+  for (let i = 0; i < 60 * 6; i++) {
+    simEarly.step(1 / 60, neutralInput());
+  }
+  const earlySpawned = simEarly.predators.length - earlyInitialCount;
+
+  const simLate = new GameSimulation();
+  simLate.startRun('endless');
+  for (const a of simLate.acorns) a.invulnTimer = 999;
+  simLate.elapsedTime = 100;
+  simLate.bossSpawned = true;
+  const lateInitialCount = simLate.predators.length;
+  for (let i = 0; i < 60 * 6; i++) {
+    simLate.step(1 / 60, neutralInput());
+  }
+  const lateSpawned = simLate.predators.length - lateInitialCount;
+
+  assert.ok(lateSpawned > earlySpawned * 2);
+});
+
 
 
 
