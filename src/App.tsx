@@ -3,6 +3,7 @@ import { GameHud } from './components/GameHud';
 import { StatusModal } from './components/StatusModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { soundEngine } from './game/audio';
+import { screenToWorld } from './game/camera';
 import { GameSimulation } from './game/engine';
 import { renderSimulation } from './game/renderer';
 import { DifficultyMode, EXTRACTION_START_TIME, HudSnapshot, InputState } from './game/types';
@@ -437,9 +438,10 @@ export default function App() {
         const rect = canvas.getBoundingClientRect();
         const localX = pointerClientRef.current.clientX - rect.left;
         const localY = pointerClientRef.current.clientY - rect.top;
+        const worldPt = screenToWorld(localX, localY, sim.cameraX, sim.cameraY, viewportW, viewportH);
         inp.pointerActive = true;
-        inp.pointerWorldX = sim.cameraX - viewportW / 2 + localX;
-        inp.pointerWorldY = sim.cameraY - viewportH / 2 + localY;
+        inp.pointerWorldX = worldPt.x;
+        inp.pointerWorldY = worldPt.y;
       } else {
         inp.pointerActive = false;
       }

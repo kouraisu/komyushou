@@ -10,6 +10,15 @@ import {
 } from './engine';
 import { ARENA_HEIGHT, ARENA_WIDTH, EXTRACTION_START_TIME, INITIAL_ACORN_COUNT, InputState } from './types';
 import { getTranslations, LOCALE_OPTIONS, TRANSLATIONS } from '../i18n';
+import {
+  MIN_VISIBLE_WORLD_WIDTH,
+  REFERENCE_VIEW_HEIGHT,
+  REFERENCE_VIEW_WIDTH,
+  computeCameraScale,
+  getVisibleWorldSize,
+  screenToWorld,
+  worldToScreen,
+} from './camera';
 
 function neutralInput(overrides: Partial<InputState> = {}): InputState {
   return {
@@ -574,4 +583,27 @@ test('all 12 locales are registered and GameSimulation emits localized floating 
   assert.ok(
     sim.floatingTexts.some((ft) => ft.text === getTranslations('en').floating.stunned)
   );
+});
+
+test('camera scaling keeps visible world size consistent across desktop and mobile screens and preserves pointer mapping', () => {
+  const hd = getVisibleWorldSize(1280, 720);
+  const fhd = getVisibleWorldSize(1920, 1080);
+  const qhd = getVisibleWorldSize(2560, 1440);
+  const phoneLandscape = getVisibleWorldSize(844, 390);
+  const phonePortrait = getVisibleWorldSize(390, 844);
+
+  assert.ok(Math.abs(hd.width - REFERENCE_VIEW_WIDTH) < 1e-6);
+  assert.ok(Math.abs(hd.height - REFERENCE_VIEW_HEIGHT) < 1e-6);
+  assert.ok(Math.abs(fhd.width - REFERENCE_VIEW_WIDTH) < 1e-6);
+  assert.ok(Math.abs(qhd.width - REFERENCE_VIEW_WIDTH) < 1e-6);
+  assert.ok(Math.abs(phoneLandscape.width * phoneLandscape.height - REFERENCE_VIEW_WIDTH * REFERENCE_VIEW_HEIGHT) < 5);
+  assert.ok(phonePortrait.width >= MIN_VISIBLE_WORLD_WIDTH - 1e-6);
+  assert.ok(computeCameraScale(390, 844) < computeCameraScale(1920, 1080));
+
+  const camX = 1100;
+  const camY = 750;
+  const worldPt = screenToWorld(90, 140, camX, camY, 390, 844);
+  const backToScreen = worldToScreen(worldPt.x, worldPt.y, camX, camY, 390, 844);
+  assert.ok(Math.abs(backToScreen.x - 90) < 1e-6);
+  assert.ok(Math.abs(backToScreen.y - 140) < 1e-6);
 });

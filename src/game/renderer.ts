@@ -1,4 +1,5 @@
 import { getTranslations } from '../i18n';
+import { getVisibleWorldSize, worldToScreen } from './camera';
 import { GameSimulation } from './engine';
 import {
   ARENA_HEIGHT,
@@ -133,16 +134,23 @@ export function renderSimulation(
   const shakeX = shakeMag > 0.1 ? (Math.random() - 0.5) * 2 * shakeMag : 0;
   const shakeY = shakeMag > 0.1 ? (Math.random() - 0.5) * 2 * shakeMag : 0;
 
-  const camLeft = sim.cameraX - viewportW / 2 + shakeX;
-  const camTop = sim.cameraY - viewportH / 2 + shakeY;
+  const { width: worldViewW, height: worldViewH, scale } = getVisibleWorldSize(viewportW, viewportH);
+  const camCenterX = sim.cameraX + shakeX;
+  const camCenterY = sim.cameraY + shakeY;
+  const camLeft = camCenterX - worldViewW / 2;
+  const camTop = camCenterY - worldViewH / 2;
 
-  ctx.translate(-camLeft, -camTop);
+  ctx.translate(viewportW / 2, viewportH / 2);
+  ctx.scale(scale, scale);
+  ctx.translate(-camCenterX, -camCenterY);
 
   // Draw only the visible slice of the cached static forest floor
   const sx = Math.max(0, Math.floor(camLeft));
   const sy = Math.max(0, Math.floor(camTop));
-  const sw = Math.min(ARENA_WIDTH - sx, Math.ceil(viewportW + 4));
-  const sh = Math.min(ARENA_HEIGHT - sy, Math.ceil(viewportH + 4));
+  const maxRight = Math.min(ARENA_WIDTH, Math.ceil(camLeft + worldViewW + 4));
+  const maxBottom = Math.min(ARENA_HEIGHT, Math.ceil(camTop + worldViewH + 4));
+  const sw = maxRight - sx;
+  const sh = maxBottom - sy;
   if (sw > 0 && sh > 0) {
     ctx.drawImage(getStaticArenaCanvas(), sx, sy, sw, sh, sx, sy, sw, sh);
   }
@@ -291,8 +299,14 @@ export function renderSimulation(
 
   // Off-screen Sanctuary Gate directional indicator in screen space
   if (sim.phase === 'playing' && sim.gate.active) {
-    const screenX = sim.gate.x - camLeft;
-    const screenY = sim.gate.y - camTop;
+    const { x: screenX, y: screenY } = worldToScreen(
+      sim.gate.x,
+      sim.gate.y,
+      camCenterX,
+      camCenterY,
+      viewportW,
+      viewportH
+    );
     if (screenX < 40 || screenX > viewportW - 40 || screenY < 40 || screenY > viewportH - 40) {
       drawOffscreenGateIndicator(ctx, viewportW, viewportH, screenX, screenY, nowSec, canvasText.toGateArrow);
     }
