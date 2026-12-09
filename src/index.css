@@ -2,8 +2,8 @@
 
 @layer base {
   :root {
-    --font-display: 'M PLUS Rounded 1c', 'Noto Sans JP', sans-serif;
-    --font-body: 'Noto Sans JP', sans-serif;
+    --font-display: 'M PLUS Rounded 1c', 'Noto Sans JP', 'Noto Sans SC', 'Noto Sans KR', 'Noto Sans Georgian', 'Noto Sans Canadian Aboriginal', 'Noto Sans', sans-serif;
+    --font-body: 'Noto Sans JP', 'Noto Sans SC', 'Noto Sans KR', 'Noto Sans Georgian', 'Noto Sans Canadian Aboriginal', 'Noto Sans', sans-serif;
     --font-mono: 'JetBrains Mono', monospace;
   }
 

@@ -6,6 +6,7 @@ import { soundEngine } from './game/audio';
 import { GameSimulation } from './game/engine';
 import { renderSimulation } from './game/renderer';
 import { DifficultyMode, EXTRACTION_START_TIME, HudSnapshot, InputState } from './game/types';
+import { getTranslations, loadSavedLocale, LocaleCode, saveLocale } from './i18n';
 
 const BEST_SCORE_STORAGE_KEY = 'donguri_panic_best_score';
 const BEST_ENDLESS_STORAGE_KEY = 'donguri_panic_best_endless_time';
@@ -81,6 +82,8 @@ export default function App() {
   const touchHuddleRef = useRef(false);
 
   const [muted, setMuted] = useState(false);
+  const [locale, setLocale] = useState<LocaleCode>(() => loadSavedLocale());
+  const localeRef = useRef<LocaleCode>(locale);
   const [difficulty, setDifficulty] = useState<DifficultyMode>('normal');
   const [isMobileControls, setIsMobileControls] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -105,6 +108,7 @@ export default function App() {
       loadBestScore(),
       loadBestEndlessTime()
     );
+    simRef.current.locale = localeRef.current;
   }
 
   const [hud, setHud] = useState<HudSnapshot>(() => simRef.current!.getHudSnapshot());
@@ -197,6 +201,43 @@ export default function App() {
     const nextMuted = soundEngine.toggleMute();
     setMuted(nextMuted);
   }, []);
+
+  const handleChangeLocale = useCallback((nextLocale: LocaleCode) => {
+    saveLocale(nextLocale);
+    localeRef.current = nextLocale;
+    setLocale(nextLocale);
+    if (simRef.current) {
+      simRef.current.locale = nextLocale;
+    }
+  }, []);
+
+  useEffect(() => {
+    localeRef.current = locale;
+    if (simRef.current) {
+      simRef.current.locale = locale;
+    }
+    const t = getTranslations(locale);
+    document.documentElement.lang = locale;
+    document.title = t.meta.title;
+    const setMeta = (selector: string, content: string) => {
+      const el = document.querySelector<HTMLMetaElement>(selector);
+      if (el) el.content = content;
+    };
+    setMeta('meta[name="description"]', t.meta.description);
+    setMeta('meta[property="og:title"]', t.meta.title);
+    setMeta('meta[property="og:description"]', t.meta.description);
+
+    if (timerTextRef.current && simRef.current) {
+      const s = simRef.current;
+      const sec =
+        s.difficulty === 'endless'
+          ? Math.floor(s.elapsedTime)
+          : s.gate.active
+          ? Math.ceil(s.extractionTimeLeft)
+          : Math.max(0, Math.ceil(EXTRACTION_START_TIME - s.elapsedTime));
+      timerTextRef.current.textContent = t.hud.formatSeconds(sec);
+    }
+  }, [locale]);
 
   // Autostart support (?autostart=1)
   useEffect(() => {
@@ -434,7 +475,7 @@ export default function App() {
           : Math.max(0, Math.ceil(EXTRACTION_START_TIME - sim.elapsedTime));
       if (timerTextRef.current && sec !== lastSecond) {
         lastSecond = sec;
-        timerTextRef.current.textContent = `${sec}秒`;
+        timerTextRef.current.textContent = getTranslations(localeRef.current).hud.formatSeconds(sec);
       }
 
       // Sync React HUD only on discrete state transitions
@@ -545,9 +586,11 @@ export default function App() {
 
       {hud.phase === 'title' && (
         <TitleOverlay
+          locale={locale}
           difficulty={difficulty}
           bestScore={hud.bestScore}
           bestEndlessTime={hud.bestEndlessTime}
+          onChangeLocale={handleChangeLocale}
           onSelectDifficulty={handleSelectDifficulty}
           onStart={() => startOrRestart(difficulty)}
         />
@@ -555,6 +598,7 @@ export default function App() {
 
       {(hud.phase === 'playing' || hud.phase === 'paused') && (
         <GameHud
+          locale={locale}
           hud={hud}
           muted={muted}
           isMobileControls={isMobileControls}
@@ -582,7 +626,9 @@ export default function App() {
       )}
 
       <StatusModal
+        locale={locale}
         hud={hud}
+        onChangeLocale={handleChangeLocale}
         onResume={togglePause}
         onRestart={() => startOrRestart(difficulty)}
         onReturnTitle={returnToTitle}

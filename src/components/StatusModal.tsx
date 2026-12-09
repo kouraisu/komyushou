@@ -1,15 +1,21 @@
 import React from 'react';
+import { Globe } from 'lucide-react';
 import { HudSnapshot } from '../game/types';
+import { getTranslations, LOCALE_OPTIONS, LocaleCode } from '../i18n';
 
 interface StatusModalProps {
+  locale: LocaleCode;
   hud: HudSnapshot;
+  onChangeLocale: (locale: LocaleCode) => void;
   onResume: () => void;
   onRestart: () => void;
   onReturnTitle: () => void;
 }
 
 export const StatusModal: React.FC<StatusModalProps> = ({
+  locale,
   hud,
+  onChangeLocale,
   onResume,
   onRestart,
   onReturnTitle,
@@ -18,11 +24,33 @@ export const StatusModal: React.FC<StatusModalProps> = ({
     return null;
   }
 
+  const t = getTranslations(locale);
+  const m = t.modal;
+  const h = t.hud;
   const isPaused = hud.phase === 'paused';
   const isVictory = hud.phase === 'gameover' && hud.outcome === 'victory';
   const isDawnVictory = isVictory && hud.victoryReason === 'dawn';
   const isEndless = hud.difficulty === 'endless';
   const burrowRescued = Math.max(0, hud.rescuedAcorns - hud.forestSurvivors);
+
+  const localeSelect = (
+    <label className="inline-flex items-center gap-1.5 rounded-lg bg-[#15110d] border border-[#5e4931] px-2.5 py-1 text-xs text-[#fef3c7] cursor-pointer hover:border-[#fbbf24] transition-colors">
+      <Globe className="w-3.5 h-3.5 text-[#fbbf24] shrink-0" aria-hidden="true" />
+      <span className="sr-only">{h.languageLabel}</span>
+      <select
+        aria-label={h.languageLabel}
+        value={locale}
+        onChange={(e) => onChangeLocale(e.target.value as LocaleCode)}
+        className="bg-transparent text-[#fef3c7] font-bold text-xs outline-none cursor-pointer"
+      >
+        {LOCALE_OPTIONS.map((opt) => (
+          <option key={opt.code} value={opt.code} className="bg-[#1d1711] text-[#fef3c7]">
+            {opt.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
 
   return (
     <div
@@ -40,13 +68,20 @@ export const StatusModal: React.FC<StatusModalProps> = ({
       >
         {isPaused ? (
           <>
-            <div className="flex flex-col gap-1">
-              <h2 id="modal-heading" className="font-display text-3xl font-black text-[#fef3c7]">
-                一時停止
-              </h2>
-              <p className="text-sm text-[#d6cba8]">
-                残りどんぐり <span className="font-mono-num font-bold text-[#fef3c7]">{hud.aliveAcorns}</span> 匹
-              </p>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex flex-col gap-1 min-w-0">
+                <h2 id="modal-heading" className="font-display text-3xl font-black text-[#fef3c7]">
+                  {m.pausedTitle}
+                </h2>
+                <p className="text-sm text-[#d6cba8]">
+                  {m.remainingAcornsPrefix}{' '}
+                  <span className="font-mono-num font-bold text-[#fef3c7]">
+                    {h.formatCount(hud.aliveAcorns)}
+                  </span>
+                  {m.remainingAcornsSuffix ? ` ${m.remainingAcornsSuffix}` : ''}
+                </p>
+              </div>
+              {localeSelect}
             </div>
 
             <div className="flex flex-col gap-3">
@@ -55,21 +90,21 @@ export const StatusModal: React.FC<StatusModalProps> = ({
                 onClick={onResume}
                 className="font-display w-full py-3 rounded-lg bg-[#f59e0b] hover:bg-[#fbbf24] text-[#1c1208] font-black text-base cursor-pointer transition-colors"
               >
-                ゲームを再開
+                {m.resumeBtn}
               </button>
               <button
                 type="button"
                 onClick={onRestart}
                 className="w-full py-2.5 rounded-lg bg-[#2e241a] hover:bg-[#3d3023] border border-[#8c6d46] text-[#fef3c7] font-bold text-sm cursor-pointer transition-colors"
               >
-                最初からやり直す
+                {m.restartBtn}
               </button>
               <button
                 type="button"
                 onClick={onReturnTitle}
                 className="w-full py-2.5 rounded-lg text-[#d6cba8] hover:text-[#fef3c7] font-bold text-sm cursor-pointer transition-colors"
               >
-                タイトルへ戻る
+                {m.returnTitleBtn}
               </button>
             </div>
           </>
@@ -114,7 +149,7 @@ export const StatusModal: React.FC<StatusModalProps> = ({
                 <div className="min-w-0">
                   {isDawnVictory && (
                     <div className="text-[11px] font-bold text-[#fde047] tracking-wide mb-0.5">
-                      特殊勝利 · 夜明けまで生存達成
+                      {m.dawnKicker}
                     </div>
                   )}
                   <h2
@@ -130,23 +165,23 @@ export const StatusModal: React.FC<StatusModalProps> = ({
                     }`}
                   >
                     {isDawnVictory
-                      ? '夜明けの生還！'
+                      ? m.dawnTitle
                       : isVictory
-                      ? '脱出成功！'
+                      ? m.burrowTitle
                       : isEndless
-                      ? 'エンドレス終了！'
-                      : '全滅… どんぐり完食！'}
+                      ? m.endlessTitle
+                      : m.defeatTitle}
                   </h2>
                   <p className="text-sm text-[#e7e0cc] mt-1 leading-relaxed">
                     {isDawnVictory
                       ? burrowRescued > 0
-                        ? '森に朝日が差し込み、外で耐え抜いた仲間も捕食者を退けて生還しました！'
-                        : '巣穴に逃げ込まず森の中で朝を迎え、捕食者たちをすべて退散させました！'
+                        ? m.dawnSubMixed
+                        : m.dawnSubPure
                       : isVictory
-                      ? '捕食者の追撃を振り切り、森の巣穴へ逃げ切りました。'
+                      ? m.burrowSub
                       : isEndless
-                      ? `森の中で ${Math.floor(hud.elapsedTime)}秒 生き延びました！`
-                      : '森の動物たちにすべてのどんぐりが食べられてしまいました。'}
+                      ? m.endlessSub(Math.floor(hud.elapsedTime))
+                      : m.defeatSub}
                   </p>
                 </div>
               </div>
@@ -163,7 +198,7 @@ export const StatusModal: React.FC<StatusModalProps> = ({
                       isDawnVictory ? 'text-[#fef08a]' : 'text-[#a7f3d0]'
                     }`}
                   >
-                    RANK
+                    {m.rankLabel}
                   </span>
                   <span className="font-display text-2xl font-black text-[#fef3c7] leading-none">
                     {hud.rank}
@@ -176,31 +211,31 @@ export const StatusModal: React.FC<StatusModalProps> = ({
               <div className="rounded-lg bg-[#15110d] border border-[#5e4931] p-3">
                 <div className="text-[11px] text-[#b5a888]">
                   {isDawnVictory
-                    ? '森で生還'
+                    ? m.statDawnSaved
                     : isVictory
-                    ? '脱出どんぐり'
+                    ? m.statBurrowSaved
                     : isEndless
-                    ? '最高記録'
-                    : '到達ウェーブ'}
+                    ? m.statEndlessBest
+                    : m.statWaveReached}
                 </div>
                 <div className="font-mono-num text-xl font-bold text-[#fef3c7] mt-1">
                   {isDawnVictory
-                    ? `${hud.rescuedAcorns}匹`
+                    ? h.formatCount(hud.rescuedAcorns)
                     : isVictory
-                    ? `${hud.rescuedAcorns}匹`
+                    ? h.formatCount(hud.rescuedAcorns)
                     : isEndless
-                    ? `${hud.bestEndlessTime}秒`
-                    : `第${hud.wave}波`}
+                    ? h.formatSeconds(hud.bestEndlessTime)
+                    : m.formatWaveValue(hud.wave)}
                 </div>
               </div>
               <div className="rounded-lg bg-[#15110d] border border-[#5e4931] p-3">
-                <div className="text-[11px] text-[#b5a888]">生存時間</div>
+                <div className="text-[11px] text-[#b5a888]">{m.statSurvivalTime}</div>
                 <div className="font-mono-num text-xl font-bold text-[#fef3c7] mt-1">
-                  {Math.floor(hud.elapsedTime)}秒
+                  {h.formatSeconds(Math.floor(hud.elapsedTime))}
                 </div>
               </div>
               <div className="rounded-lg bg-[#15110d] border border-[#5e4931] p-3">
-                <div className="text-[11px] text-[#b5a888]">スコア</div>
+                <div className="text-[11px] text-[#b5a888]">{m.statScore}</div>
                 <div className="font-mono-num text-xl font-bold text-[#fbbf24] mt-1">
                   {hud.score}
                 </div>
@@ -208,14 +243,22 @@ export const StatusModal: React.FC<StatusModalProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#d6cba8]">
-              <span>捕食された数: <strong className="font-mono-num text-[#fda4af]">{hud.eatenAcorns}匹</strong></span>
+              <span>
+                {m.eatenTotalLabel}:{' '}
+                <strong className="font-mono-num text-[#fda4af]">{h.formatCount(hud.eatenAcorns)}</strong>
+              </span>
               {isDawnVictory && (
-                <span className="text-[#fde047] font-bold">夜明けボーナス +500</span>
+                <span className="text-[#fde047] font-bold">{m.dawnBonusLabel}</span>
               )}
               {hud.bossStuns > 0 && (
-                <span>ギミック撃退: <strong className="font-mono-num text-[#6ee7b7]">{hud.bossStuns}回</strong></span>
+                <span>
+                  {m.gimmickStunsLabel}:{' '}
+                  <strong className="font-mono-num text-[#6ee7b7]">{h.formatTimes(hud.bossStuns)}</strong>
+                </span>
               )}
-              <span>自己ベスト: <strong className="font-mono-num text-[#fef3c7]">{hud.bestScore}</strong></span>
+              <span>
+                {m.bestScoreLabel}: <strong className="font-mono-num text-[#fef3c7]">{hud.bestScore}</strong>
+              </span>
             </div>
 
             <div className="flex flex-col gap-2.5">
@@ -225,15 +268,18 @@ export const StatusModal: React.FC<StatusModalProps> = ({
                 onClick={onRestart}
                 className="font-display w-full py-3 rounded-lg bg-[#f59e0b] hover:bg-[#fbbf24] text-[#1c1208] font-black text-base cursor-pointer transition-colors"
               >
-                {isDawnVictory ? 'もう一度遊ぶ' : 'もう一度逃げる'}
+                {isDawnVictory ? m.playAgainBtn : m.escapeAgainBtn}
               </button>
-              <button
-                type="button"
-                onClick={onReturnTitle}
-                className="w-full py-2.5 rounded-lg bg-[#2e241a] hover:bg-[#3d3023] border border-[#8c6d46] text-[#fef3c7] font-bold text-sm cursor-pointer transition-colors"
-              >
-                タイトルへ戻る
-              </button>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={onReturnTitle}
+                  className="flex-1 py-2.5 rounded-lg bg-[#2e241a] hover:bg-[#3d3023] border border-[#8c6d46] text-[#fef3c7] font-bold text-sm cursor-pointer transition-colors"
+                >
+                  {m.returnTitleBtn}
+                </button>
+                {localeSelect}
+              </div>
             </div>
           </>
         )}

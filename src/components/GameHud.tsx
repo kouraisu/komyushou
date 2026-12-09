@@ -1,9 +1,11 @@
 import React from 'react';
 import { Volume2, VolumeX, Pause, RotateCcw } from 'lucide-react';
 import { EXTRACTION_START_TIME, HudSnapshot } from '../game/types';
+import { getTranslations, LocaleCode } from '../i18n';
 import { MobileControls } from './MobileControls';
 
 interface GameHudProps {
+  locale: LocaleCode;
   hud: HudSnapshot;
   muted: boolean;
   isMobileControls: boolean;
@@ -21,6 +23,7 @@ interface GameHudProps {
 }
 
 export const GameHud: React.FC<GameHudProps> = ({
+  locale,
   hud,
   muted,
   isMobileControls,
@@ -36,6 +39,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onTriggerShockwave,
   onToggleHuddle,
 }) => {
+  const h = getTranslations(locale).hud;
   const isEndless = hud.difficulty === 'endless';
   const initialSeconds = isEndless
     ? Math.floor(hud.elapsedTime)
@@ -61,7 +65,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           </svg>
           <div>
             <div className="text-[10px] sm:text-[11px] font-bold text-[#d6cba8] tracking-wide whitespace-nowrap">
-              生存どんぐり
+              {h.aliveLabel}
             </div>
             <div className="flex items-baseline gap-1">
               <span
@@ -78,14 +82,14 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
             {(hud.rareCounts.angel > 0 || hud.rareCounts.panic > 0 || hud.rareCounts.katana > 0) && (
               <div className="mt-1 text-[10px] text-[#d6cba8] whitespace-nowrap font-mono-num">
-                天使{hud.rareCounts.angel} · ぴんく{hud.rareCounts.panic} · 侍{hud.rareCounts.katana}
+                {h.rareSummary(hud.rareCounts.angel, hud.rareCounts.panic, hud.rareCounts.katana)}
               </div>
             )}
           </div>
           {hud.extractionActive && (
             <div className="pl-2 sm:pl-3 border-l border-[#6e5536]">
               <div className="text-[10px] sm:text-[11px] font-bold text-[#6ee7b7] whitespace-nowrap">
-                脱出
+                {h.escapedLabel}
               </div>
               <div className="font-mono-num text-lg sm:text-xl font-bold text-[#34d399] leading-none">
                 {hud.rescuedAcorns}
@@ -110,31 +114,35 @@ export const GameHud: React.FC<GameHudProps> = ({
             }`}
           >
             {hud.dawnCelebration
-              ? '夜明け到来！森に朝日が差し込んだ'
+              ? h.dawnBannerTitle
               : isEndless
               ? hud.bossActive
-                ? `エンドレス · 第${hud.wave}波（ヌシ出現中）`
-                : `エンドレス · 第${hud.wave}波`
+                ? h.endlessWaveBoss(hud.wave)
+                : h.endlessWave(hud.wave)
               : hud.extractionActive
-              ? '脱出の巣穴 開放中'
+              ? h.burrowOpen
               : hud.bossActive
-              ? 'ボス戦 · 攻撃をよけ続けろ'
-              : `第${hud.wave}波 · 逃げ切れ`}
+              ? h.bossBattle
+              : h.waveSurvive(hud.wave)}
           </div>
           {hud.dawnCelebration ? (
             <div className="text-[11px] sm:text-xs font-bold text-[#fef3c7] mt-0.5 whitespace-nowrap">
-              天敵たちが森の奥へ逃げ帰っていく…
+              {h.dawnBannerSub}
             </div>
           ) : (
             <div className="flex items-baseline gap-1 sm:gap-1.5 mt-0.5">
               <span className="text-[10px] sm:text-[11px] text-[#d6cba8] whitespace-nowrap">
-                {isEndless ? '生存記録' : hud.extractionActive ? '閉鎖まで' : '巣穴まで'}
+                {isEndless
+                  ? h.endlessTimerLabel
+                  : hud.extractionActive
+                  ? h.burrowCloseLabel
+                  : h.untilBurrowLabel}
               </span>
               <span
                 ref={timerTextRef}
                 className="font-mono-num text-base sm:text-xl font-bold text-[#fef3c7] leading-none"
               >
-                {initialSeconds}秒
+                {h.formatSeconds(initialSeconds)}
               </span>
             </div>
           )}
@@ -145,18 +153,18 @@ export const GameHud: React.FC<GameHudProps> = ({
             <div className="mt-1 flex flex-wrap items-center justify-center gap-x-2 text-[10px] font-bold whitespace-nowrap">
               {hud.goldenInvulnLeft > 0 && (
                 <span className="font-mono-num text-[#fde047]">
-                  黄金無敵 {Math.ceil(hud.goldenInvulnLeft)}秒
+                  {h.goldenInvuln(Math.ceil(hud.goldenInvulnLeft))}
                 </span>
               )}
               {hud.windBoostLeft > 0 && (
                 <span className="font-mono-num text-[#7dd3fc]">
-                  追い風 {Math.ceil(hud.windBoostLeft)}秒
+                  {h.windBoost(Math.ceil(hud.windBoostLeft))}
                 </span>
               )}
-              {hud.inMud && <span className="text-[#d6b48c]">泥沼減速</span>}
+              {hud.inMud && <span className="text-[#d6b48c]">{h.mudSlow}</span>}
               {hud.bossStuns > 0 && (
                 <span className="font-mono-num text-[#6ee7b7]">
-                  ギミック撃退 {hud.bossStuns}回
+                  {h.gimmickStun(hud.bossStuns)}
                 </span>
               )}
             </div>
@@ -168,8 +176,8 @@ export const GameHud: React.FC<GameHudProps> = ({
           <button
             type="button"
             tabIndex={-1}
-            aria-label={muted ? '音声オン (M)' : 'ミュート (M)'}
-            title={muted ? '音声オン (M)' : 'ミュート (M)'}
+            aria-label={muted ? h.unmuteLabel : h.muteLabel}
+            title={muted ? h.unmuteLabel : h.muteLabel}
             onClick={(e) => {
               e.currentTarget.blur();
               onToggleMute();
@@ -181,8 +189,8 @@ export const GameHud: React.FC<GameHudProps> = ({
           <button
             type="button"
             tabIndex={-1}
-            aria-label="一時停止 (P)"
-            title="一時停止 (P / Esc)"
+            aria-label={h.pauseLabel}
+            title={h.pauseLabel}
             onClick={(e) => {
               e.currentTarget.blur();
               onPause();
@@ -194,8 +202,8 @@ export const GameHud: React.FC<GameHudProps> = ({
           <button
             type="button"
             tabIndex={-1}
-            aria-label="リスタート (R)"
-            title="リスタート (R)"
+            aria-label={h.restartLabel}
+            title={h.restartLabel}
             onClick={(e) => {
               e.currentTarget.blur();
               onRestart();
@@ -210,6 +218,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       {/* Bottom Controls: Mobile Stick + Action Cluster OR Desktop Action Gauges */}
       {hud.dawnCelebration ? null : isMobileControls ? (
         <MobileControls
+          locale={locale}
           hud={hud}
           dashBarRef={dashBarRef}
           shockBarRef={shockBarRef}
@@ -229,10 +238,10 @@ export const GameHud: React.FC<GameHudProps> = ({
                 e.currentTarget.blur();
                 onTriggerDash();
               }}
-              className="wood-plaque rounded-lg px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-left min-w-[112px] sm:min-w-[136px] cursor-pointer hover:border-[#fbbf24] transition-colors"
+              className="wood-plaque rounded-lg px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-left min-w-[128px] sm:min-w-[144px] w-auto cursor-pointer hover:border-[#fbbf24] transition-colors"
             >
               <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs font-bold text-[#fef3c7] whitespace-nowrap">
-                <span>一斉ダッシュ</span>
+                <span>{h.dashTitle}</span>
                 <span className="font-mono-num text-[10px] sm:text-[11px] text-[#fbbf24]">[Space]</span>
               </div>
               <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#120e0a] overflow-hidden">
@@ -251,10 +260,10 @@ export const GameHud: React.FC<GameHudProps> = ({
                 e.currentTarget.blur();
                 onTriggerShockwave();
               }}
-              className="wood-plaque rounded-lg px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-left min-w-[116px] sm:min-w-[136px] cursor-pointer hover:border-[#fbbf24] transition-colors"
+              className="wood-plaque rounded-lg px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-left min-w-[128px] sm:min-w-[144px] w-auto cursor-pointer hover:border-[#fbbf24] transition-colors"
             >
               <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs font-bold text-[#fef3c7] whitespace-nowrap">
-                <span>どんぐり衝撃波</span>
+                <span>{h.shockwaveTitle}</span>
                 <span className="font-mono-num text-[10px] sm:text-[11px] text-[#fde047]">[F]</span>
               </div>
               <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#120e0a] overflow-hidden">
@@ -272,7 +281,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               onPointerDown={() => onToggleHuddle(true)}
               onPointerUp={() => onToggleHuddle(false)}
               onPointerLeave={() => onToggleHuddle(false)}
-              className={`wood-plaque rounded-lg px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-left min-w-[116px] sm:min-w-[136px] cursor-pointer transition-colors ${
+              className={`wood-plaque rounded-lg px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-left min-w-[128px] sm:min-w-[144px] w-auto cursor-pointer transition-colors ${
                 hud.huddling
                   ? 'border-[#fbbf24] bg-[#452b12]/90'
                   : hud.huddleOverheated
@@ -281,7 +290,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               }`}
             >
               <div className="flex items-center justify-between gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-bold text-[#fef3c7] whitespace-nowrap">
-                <span>{hud.huddleOverheated ? '密集息切れ' : '密集陣形'}</span>
+                <span>{hud.huddleOverheated ? h.huddleOverheatedTitle : h.huddleTitle}</span>
                 <span className="font-mono-num text-[10px] sm:text-[11px] text-[#d6cba8]">[Shift]</span>
               </div>
               <div className="mt-1.5 h-1.5 w-full rounded-full bg-[#120e0a] overflow-hidden">
@@ -297,9 +306,11 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
 
           <div className="wood-plaque rounded-lg px-3.5 py-2 text-xs text-[#d6cba8] hidden sm:block whitespace-nowrap">
-            <span>捕食被害</span>
+            <span>{h.eatenLabel}</span>
             <span className="mx-1.5 text-[#8c6d46]">·</span>
-            <span className="font-mono-num font-bold text-[#fda4af]">{hud.eatenAcorns}匹</span>
+            <span className="font-mono-num font-bold text-[#fda4af]">
+              {h.formatCount(hud.eatenAcorns)}
+            </span>
           </div>
         </div>
       )}

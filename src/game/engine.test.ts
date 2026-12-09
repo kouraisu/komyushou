@@ -9,6 +9,7 @@ import {
   resolveObstaclePush,
 } from './engine';
 import { ARENA_HEIGHT, ARENA_WIDTH, EXTRACTION_START_TIME, INITIAL_ACORN_COUNT, InputState } from './types';
+import { getTranslations, LOCALE_OPTIONS, TRANSLATIONS } from '../i18n';
 
 function neutralInput(overrides: Partial<InputState> = {}): InputState {
   return {
@@ -550,6 +551,27 @@ test('endless mode increases predator spawn frequency and max count over time', 
   assert.ok(lateSpawned > earlySpawned * 2);
 });
 
+test('all 12 locales are registered and GameSimulation emits localized floating text', () => {
+  assert.equal(LOCALE_OPTIONS.length, 12);
+  const expectedCodes = ['ja', 'en', 'de', 'iu', 'ru', 'sl', 'ain', 'lv', 'ka', 'fr', 'zh', 'ko'];
+  for (const code of expectedCodes) {
+    assert.ok(LOCALE_OPTIONS.some((opt) => opt.code === code), `missing option ${code}`);
+    const dict = TRANSLATIONS[code as keyof typeof TRANSLATIONS];
+    assert.ok(dict.title.mainTitle.length > 0);
+    assert.ok(dict.canvas.pitfall.length > 0);
+    assert.ok(dict.floating.acornPitfall(3).length > 0);
+    assert.ok(dict.hud.formatSeconds(12).length > 0);
+  }
 
+  const sim = new GameSimulation();
+  sim.locale = 'en';
+  sim.startRun('normal');
+  const c = sim.getSwarmCentroid();
+  const squirrel = sim.spawnPredator('squirrel', c.x + 80, c.y);
+  sim.step(1 / 60, neutralInput({ shockwaveJustPressed: true }));
 
-
+  assert.equal(squirrel.state, 'stunned');
+  assert.ok(
+    sim.floatingTexts.some((ft) => ft.text === getTranslations('en').floating.stunned)
+  );
+});

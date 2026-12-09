@@ -27,6 +27,7 @@ import {
   Vec2,
   VictoryReason,
 } from './types';
+import { getTranslations, LocaleCode } from '../i18n';
 
 export function getInitialAcornVariant(slotIndex: number): AcornVariant {
   if (slotIndex === 6 || slotIndex === 28) return 'angel';
@@ -191,6 +192,7 @@ export class GameSimulation {
   public outcome: GameOutcome = 'none';
   public victoryReason: VictoryReason = 'none';
   public difficulty: DifficultyMode = 'normal';
+  public locale: LocaleCode = 'ja';
 
   public obstacles: Obstacle[] = createArenaObstacles();
   public terrainZones: TerrainZone[] = createArenaTerrainZones();
@@ -632,7 +634,7 @@ export class GameSimulation {
         this.huddleOverheated = true;
         this.huddling = false;
         const c = this.getSwarmCentroid();
-        this.spawnFloatingText(c.x, c.y - 28, '密集息切れ！', '#fb923c');
+        this.spawnFloatingText(c.x, c.y - 28, getTranslations(this.locale).floating.huddleOverheat, '#fb923c');
       }
     } else {
       this.huddling = false;
@@ -664,7 +666,7 @@ export class GameSimulation {
     }
     if (touchingWind) {
       if (this.windBoostTimer <= 0.35) {
-        this.spawnFloatingText(this.guideX, this.guideY - 26, '追い風！加速！', '#38bdf8');
+        this.spawnFloatingText(this.guideX, this.guideY - 26, getTranslations(this.locale).floating.windBoost, '#38bdf8');
       }
       this.windBoostTimer = 2.6;
     }
@@ -787,7 +789,7 @@ export class GameSimulation {
         p.hasToken = false;
         p.flashTimer = 0.14;
         stunnedAny = true;
-        this.spawnFloatingText(p.x, p.y - p.radius - 10, 'ひるんだ！', '#fde047');
+        this.spawnFloatingText(p.x, p.y - p.radius - 10, getTranslations(this.locale).floating.stunned, '#fde047');
       }
     }
 
@@ -826,7 +828,7 @@ export class GameSimulation {
       this.bossSpawned = true;
       this.spawnPredatorAtEdge('boss');
       const centroid = this.getSwarmCentroid();
-      this.spawnFloatingText(centroid.x, centroid.y - 45, '森のヌシ出現！岩や落とし穴へ誘導！', '#fda4af');
+      this.spawnFloatingText(centroid.x, centroid.y - 45, getTranslations(this.locale).floating.bossSpawn, '#fda4af');
       this.trauma = Math.min(1, this.trauma + 0.45);
       this.callbacks.onGateOpen?.();
     }
@@ -967,7 +969,7 @@ export class GameSimulation {
     this.gate.x = bestCorner.x;
     this.gate.y = bestCorner.y;
     this.gate.openProgress = 0;
-    this.spawnFloatingText(centroid.x, centroid.y - 45, '脱出の巣穴が出現！', '#34d399');
+    this.spawnFloatingText(centroid.x, centroid.y - 45, getTranslations(this.locale).floating.gateOpen, '#34d399');
     this.callbacks.onGateOpen?.();
   }
 
@@ -1046,7 +1048,7 @@ export class GameSimulation {
           a.rescued = true;
           a.alive = false;
           this.rescuedAcorns++;
-          this.spawnFloatingText(a.x, a.y - 16, '脱出!', '#34d399');
+          this.spawnFloatingText(a.x, a.y - 16, getTranslations(this.locale).floating.escaped, '#34d399');
           for (let k = 0; k < 5; k++) {
             this.spawnParticle(
               a.x,
@@ -1094,14 +1096,15 @@ export class GameSimulation {
             shield: s.variant === 'angel' || s.variant === 'katana' ? 1 : 0,
             seed: Math.random(),
           });
+          const ft = getTranslations(this.locale).floating;
           const joinText =
             s.variant === 'angel'
-              ? '+1 天使!'
+              ? ft.strayAngel
               : s.variant === 'panic'
-              ? '+1 ぴんく!'
+              ? ft.strayPanic
               : s.variant === 'katana'
-              ? '+1 侍!'
-              : '+1 仲間!';
+              ? ft.strayKatana
+              : ft.strayNormal;
           this.spawnFloatingText(s.x, s.y - 20, joinText, '#fde047');
           for (let k = 0; k < 7; k++) {
             this.spawnParticle(
@@ -1137,7 +1140,7 @@ export class GameSimulation {
           for (let k = 0; k < aliveList.length; k++) {
             aliveList[k].invulnTimer = Math.max(aliveList[k].invulnTimer, 4.5);
           }
-          this.spawnFloatingText(gn.x, gn.y - 24, '黄金の守り！全員無敵！', '#fde047');
+          this.spawnFloatingText(gn.x, gn.y - 24, getTranslations(this.locale).floating.goldenPickup, '#fde047');
           for (let k = 0; k < 16; k++) {
             const ang = (k / 16) * Math.PI * 2;
             const spd = 90 + Math.random() * 140;
@@ -1202,7 +1205,7 @@ export class GameSimulation {
           const len = Math.hypot(dx, dy) || 1;
           a.vx += (dx / len) * 260;
           a.vy += (dy / len) * 260;
-          this.spawnFloatingText(a.x, a.y - 16, 'ヒャッ!', '#f9a8d4');
+          this.spawnFloatingText(a.x, a.y - 16, getTranslations(this.locale).floating.panicDodge, '#f9a8d4');
           continue;
         }
 
@@ -1218,7 +1221,7 @@ export class GameSimulation {
           const knock = attacker.kind === 'boss' ? 110 : 240;
           attacker.vx = (dx / len) * knock;
           attacker.vy = (dy / len) * knock;
-          this.spawnFloatingText(attacker.x, attacker.y - attacker.radius - 10, '斬ッ!', '#ef4444');
+          this.spawnFloatingText(attacker.x, attacker.y - attacker.radius - 10, getTranslations(this.locale).floating.katanaSlash, '#ef4444');
         }
 
         // Angel & Katana shield absorbs 1 bite
@@ -1227,10 +1230,11 @@ export class GameSimulation {
           a.invulnTimer = 0.85;
           a.scaleX = 1.25;
           a.scaleY = 0.78;
+          const ft = getTranslations(this.locale).floating;
           this.spawnFloatingText(
             a.x,
             a.y - 16,
-            a.variant === 'angel' ? '聖なる守り!' : '刀で弾いた!',
+            a.variant === 'angel' ? ft.angelGuard : ft.katanaGuard,
             a.variant === 'angel' ? '#fde047' : '#fca5a5'
           );
           for (let k = 0; k < 8; k++) {
@@ -1252,7 +1256,7 @@ export class GameSimulation {
         a.alive = false;
         eaten++;
         this.eatenAcorns++;
-        this.spawnFloatingText(a.x, a.y - 12, 'パクッ!', '#fb7185');
+        this.spawnFloatingText(a.x, a.y - 12, getTranslations(this.locale).floating.chomp, '#fb7185');
         for (let k = 0; k < 12; k++) {
           const ang = Math.random() * Math.PI * 2;
           const spd = 60 + Math.random() * 140;
@@ -1510,7 +1514,7 @@ export class GameSimulation {
         p.state = 'stunned';
         p.stateTimer = 1.15;
         this.trauma = Math.min(1, this.trauma + 0.18);
-        this.spawnFloatingText(p.x, p.y - 32, 'ゴツン！', '#fca5a5');
+        this.spawnFloatingText(p.x, p.y - 32, getTranslations(this.locale).floating.boarCrash, '#fca5a5');
       } else if (p.stateTimer <= 0) {
         p.hasToken = false;
         p.state = 'chew';
@@ -1914,7 +1918,7 @@ export class GameSimulation {
           p.flashTimer = 0.22;
           this.bossStuns++;
           this.trauma = Math.min(1, this.trauma + 0.32);
-          this.spawnFloatingText(p.x, p.y - p.radius - 14, 'ゴツン！ヌシがひるんだ！', '#fde047');
+          this.spawnFloatingText(p.x, p.y - p.radius - 14, getTranslations(this.locale).floating.bossCrash, '#fde047');
           return;
         }
       }
@@ -1970,7 +1974,7 @@ export class GameSimulation {
             tz.y = spot.y;
             tz.active = true;
             tz.lifeTimer = 10.0;
-            this.spawnFloatingText(tz.x, tz.y - 24, 'どこかに風ゾーンが出現！', '#7dd3fc');
+            this.spawnFloatingText(tz.x, tz.y - 24, getTranslations(this.locale).floating.windReappear, '#7dd3fc');
           } else {
             tz.cooldownTimer = 7.0;
           }
@@ -1998,7 +2002,7 @@ export class GameSimulation {
               p.flashTimer = 0.25;
               this.bossStuns++;
               this.trauma = Math.min(1, this.trauma + 0.36);
-              this.spawnFloatingText(p.x, p.y - p.radius - 16, '落とし穴！ヌシ大ひるみ！', '#fde047');
+              this.spawnFloatingText(p.x, p.y - p.radius - 16, getTranslations(this.locale).floating.bossPitfall, '#fde047');
               this.spawnRandomStrayAcorn(tz.x, tz.y);
               for (let k = 0; k < 12; k++) {
                 const ang = (k / 12) * Math.PI * 2;
@@ -2015,7 +2019,7 @@ export class GameSimulation {
             p.hasToken = false;
             this.predators.splice(j, 1);
             this.trauma = Math.min(1, this.trauma + 0.14);
-            this.spawnFloatingText(tz.x, tz.y - 24, '天敵が落とし穴に落ちた！', '#6ee7b7');
+            this.spawnFloatingText(tz.x, tz.y - 24, getTranslations(this.locale).floating.enemyPitfall, '#6ee7b7');
             for (let k = 0; k < 12; k++) {
               const ang = (k / 12) * Math.PI * 2;
               this.spawnParticle(tz.x, tz.y, Math.cos(ang) * 135, Math.sin(ang) * 135, 5, 0.4, '#d6cba8', 'dust');
@@ -2038,7 +2042,7 @@ export class GameSimulation {
           }
           if (fallen > 0) {
             this.trauma = Math.min(1, this.trauma + Math.min(0.25, 0.06 * fallen));
-            this.spawnFloatingText(tz.x, tz.y - 26, `落とし穴に${fallen}匹落ちた！`, '#fb7185');
+            this.spawnFloatingText(tz.x, tz.y - 26, getTranslations(this.locale).floating.acornPitfall(fallen), '#fb7185');
             for (let k = 0; k < Math.min(14, 4 + fallen * 2); k++) {
               const ang = (k / Math.min(14, 4 + fallen * 2)) * Math.PI * 2;
               this.spawnParticle(
@@ -2156,10 +2160,11 @@ export class GameSimulation {
       p.vx = (dx / dist) * fleeSpeed;
       p.vy = (dy / dist) * fleeSpeed;
       if (retreatLabels < 3) {
+        const ft = getTranslations(this.locale).floating;
         this.spawnFloatingText(
           p.x,
           p.y - p.radius - 14,
-          p.kind === 'boss' ? 'ま、まぶしい…！' : '朝だ！撤収！',
+          p.kind === 'boss' ? ft.bossDawnRetreat : ft.enemyDawnRetreat,
           '#fde047'
         );
         retreatLabels++;
@@ -2181,7 +2186,7 @@ export class GameSimulation {
       );
     }
 
-    this.spawnFloatingText(centroid.x, centroid.y - 54, '夜明け到来！天敵たちが逃げ出した！', '#fde047');
+    this.spawnFloatingText(centroid.x, centroid.y - 54, getTranslations(this.locale).floating.dawnArrived, '#fde047');
     this.callbacks.onDawnVictory?.();
   }
 

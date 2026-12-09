@@ -1,22 +1,30 @@
 import React from 'react';
+import { Globe } from 'lucide-react';
 import { DifficultyMode } from '../game/types';
+import { getTranslations, LOCALE_OPTIONS, LocaleCode } from '../i18n';
 import { CharacterGuide } from './CharacterGuide';
 
 interface TitleOverlayProps {
+  locale: LocaleCode;
   difficulty: DifficultyMode;
   bestScore: number;
   bestEndlessTime: number;
+  onChangeLocale: (locale: LocaleCode) => void;
   onSelectDifficulty: (mode: DifficultyMode) => void;
   onStart: () => void;
 }
 
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
+  locale,
   difficulty,
   bestScore,
   bestEndlessTime,
+  onChangeLocale,
   onSelectDifficulty,
   onStart,
 }) => {
+  const t = getTranslations(locale);
+
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between overflow-y-auto">
       {/* Calm woodland shadow scrim so typography stays crisp without blurring the live forest */}
@@ -28,8 +36,29 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         }}
       />
 
+      {/* Top Language Selector Bar */}
+      <div className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-8 md:px-14 pt-4 sm:pt-5 flex justify-end">
+        <label className="pointer-events-auto wood-plaque rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-xs text-[#fef3c7] cursor-pointer hover:border-[#fbbf24] transition-colors">
+          <Globe className="w-3.5 h-3.5 text-[#fbbf24] shrink-0" aria-hidden="true" />
+          <span className="sr-only">{t.hud.languageLabel}</span>
+          <select
+            data-testid="locale-select"
+            aria-label={t.hud.languageLabel}
+            value={locale}
+            onChange={(e) => onChangeLocale(e.target.value as LocaleCode)}
+            className="bg-transparent text-[#fef3c7] font-bold text-xs outline-none cursor-pointer pr-1"
+          >
+            {LOCALE_OPTIONS.map((opt) => (
+              <option key={opt.code} value={opt.code} className="bg-[#1d1711] text-[#fef3c7]">
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
       {/* Main Title & Character Guide Container */}
-      <div className="relative z-10 flex-1 w-full max-w-6xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6 lg:gap-10 px-5 sm:px-8 md:px-14 py-6 sm:py-8">
+      <div className="relative z-10 flex-1 w-full max-w-6xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6 lg:gap-10 px-5 sm:px-8 md:px-14 py-4 sm:py-6">
         <div className="pointer-events-auto flex flex-col items-start gap-5 max-w-xl">
           {/* Bespoke Inline SVG Acorn Crest & Display Title Lockup */}
           <div className="flex items-center gap-4">
@@ -67,22 +96,22 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             </svg>
             <div>
               <h1 className="font-display text-3xl sm:text-5xl font-black tracking-tight text-[#fef3c7] hud-text-stroke leading-tight">
-                どんぐりパニック！
+                {t.title.mainTitle}
               </h1>
               <p className="font-display text-base sm:text-xl font-bold text-[#fbbf24] mt-0.5">
-                〜森の逃走劇〜
+                {t.title.subtitle}
               </p>
             </div>
           </div>
 
           <p className="text-sm sm:text-base text-[#e7e0cc] leading-relaxed max-w-lg">
-            50匹のどんぐりをひとつの群れで操り、先読みキツネやボス「森のヌシ」から逃げ切れ！森の「風ゾーン」「泥沼」「落とし穴」や無敵になる「黄金の木の実」を活かし、巣穴脱出やエンドレス記録に挑もう。
+            {t.title.description}
           </p>
 
           {/* Difficulty Selection */}
           <div className="flex flex-col gap-2">
-            <span className="text-xs font-bold tracking-wider text-[#d6cba8]">モード・難易度</span>
-            <div className="inline-flex p-1 rounded-lg bg-[#1d1711]/90 border border-[#6e5536]">
+            <span className="text-xs font-bold tracking-wider text-[#d6cba8]">{t.title.modeLabel}</span>
+            <div className="inline-flex flex-wrap p-1 rounded-lg bg-[#1d1711]/90 border border-[#6e5536] gap-0.5">
               <button
                 type="button"
                 onClick={() => onSelectDifficulty('normal')}
@@ -92,7 +121,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                     : 'text-[#d6cba8] hover:text-[#fef3c7]'
                 }`}
               >
-                ふつう
+                {t.title.modeNormal}
               </button>
               <button
                 type="button"
@@ -103,7 +132,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                     : 'text-[#d6cba8] hover:text-[#fef3c7]'
                 }`}
               >
-                ハード（猛追）
+                {t.title.modeHard}
               </button>
               <button
                 type="button"
@@ -114,7 +143,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                     : 'text-[#d6cba8] hover:text-[#fef3c7]'
                 }`}
               >
-                エンドレス
+                {t.title.modeEndless}
               </button>
             </div>
           </div>
@@ -127,14 +156,14 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               onClick={onStart}
               className="font-display px-8 py-3.5 rounded-lg bg-[#f59e0b] hover:bg-[#fbbf24] active:translate-y-0.5 text-[#1c1208] text-lg font-black shadow-[0_6px_0_#92400e] transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#fde047]"
             >
-              ゲームスタート
+              {t.title.startButton}
             </button>
 
             {(bestScore > 0 || bestEndlessTime > 0) && (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-[#d6cba8]">
                 {bestScore > 0 && (
                   <div>
-                    <span>自己ベスト</span>
+                    <span>{t.title.bestScore}</span>
                     <span className="mx-1.5 text-[#8c6d46]">·</span>
                     <span className="font-mono-num font-bold text-[#fef3c7] text-base">
                       {bestScore}
@@ -143,10 +172,10 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
                 )}
                 {bestEndlessTime > 0 && (
                   <div>
-                    <span>エンドレス最高</span>
+                    <span>{t.title.bestEndless}</span>
                     <span className="mx-1.5 text-[#8c6d46]">·</span>
                     <span className="font-mono-num font-bold text-[#6ee7b7] text-base">
-                      {bestEndlessTime}秒
+                      {t.hud.formatSeconds(bestEndlessTime)}
                     </span>
                   </div>
                 )}
@@ -156,12 +185,12 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         </div>
 
         {/* Character & Predator Roster */}
-        <CharacterGuide />
+        <CharacterGuide locale={locale} />
       </div>
 
       {/* Flat inline bottom control hint */}
       <div className="relative z-10 w-full max-w-6xl mx-auto px-5 sm:px-8 md:px-14 pb-5 text-xs sm:text-sm text-[#d6cba8]/90">
-        PC: WASD/矢印・クリック長押し · Space: ダッシュ · Shift: 密集 · F: 衝撃波 ｜ スマホ: 左スティック＆画面長押し移動 · 右ボタンでアクション
+        {t.title.controlsHint}
       </div>
     </div>
   );

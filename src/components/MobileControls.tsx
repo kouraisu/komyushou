@@ -1,7 +1,9 @@
 import React, { useRef } from 'react';
 import { HudSnapshot } from '../game/types';
+import { getTranslations, LocaleCode } from '../i18n';
 
 interface MobileControlsProps {
+  locale: LocaleCode;
   hud: HudSnapshot;
   dashBarRef: React.RefObject<HTMLDivElement | null>;
   shockBarRef: React.RefObject<HTMLDivElement | null>;
@@ -15,6 +17,7 @@ interface MobileControlsProps {
 const STICK_MAX_RADIUS = 40;
 
 export const MobileControls: React.FC<MobileControlsProps> = ({
+  locale,
   hud,
   dashBarRef,
   shockBarRef,
@@ -24,6 +27,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   onTriggerShockwave,
   onToggleHuddle,
 }) => {
+  const m = getTranslations(locale).mobile;
   const stickBaseRef = useRef<HTMLDivElement | null>(null);
   const stickKnobRef = useRef<HTMLDivElement | null>(null);
   const stickPointerIdRef = useRef<number | null>(null);
@@ -110,13 +114,13 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         ref={stickBaseRef}
         data-testid="virtual-stick"
         role="application"
-        aria-label="移動スティック"
+        aria-label={m.stickAria}
         onPointerDown={handleStickPointerDown}
         onPointerMove={handleStickPointerMove}
         onPointerUp={handleStickPointerUp}
         onPointerCancel={handleStickPointerUp}
         onLostPointerCapture={handleStickPointerUp}
-        className="pointer-events-auto relative w-28 h-28 sm:w-32 sm:h-32 rounded-full bg-[#1d1711]/72 border-2 border-[#8c6d46]/90 shadow-[0_6px_18px_rgba(8,12,8,0.55)] flex items-center justify-center touch-none select-none"
+        className="pointer-events-auto relative w-28 h-28 sm:w-32 sm:h-32 rounded-full bg-[#1d1711]/72 border-2 border-[#8c6d46]/90 shadow-[0_6px_18px_rgba(8,12,8,0.55)] flex items-center justify-center touch-none select-none shrink-0"
       >
         {/* Cardinal directional pips */}
         <span className="absolute top-2 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-[#d6cba8]/50" />
@@ -133,16 +137,16 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       </div>
 
       {/* Bottom-Right: Thumb Action Buttons */}
-      <div className="pointer-events-auto flex items-end gap-2 touch-none select-none">
+      <div className="pointer-events-auto flex items-end gap-1.5 sm:gap-2 touch-none select-none">
         <button
           type="button"
           tabIndex={-1}
-          aria-label="密集陣形（長押し）"
+          aria-label={m.huddleAria}
           onPointerDown={handleHuddleDown}
           onPointerUp={handleHuddleUp}
           onPointerCancel={handleHuddleUp}
           onLostPointerCapture={handleHuddleUp}
-          className={`wood-plaque rounded-xl w-16 h-16 px-1.5 py-2 flex flex-col items-center justify-between cursor-pointer touch-none transition-colors ${
+          className={`wood-plaque rounded-xl min-w-[68px] w-auto h-16 px-2 py-2 flex flex-col items-center justify-between cursor-pointer touch-none transition-colors ${
             hud.huddling
               ? 'border-[#fbbf24] bg-[#452b12]/95'
               : hud.huddleOverheated
@@ -151,9 +155,9 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           }`}
         >
           <span className="text-[11px] font-bold text-[#fef3c7] leading-tight whitespace-nowrap">
-            {hud.huddleOverheated ? '息切れ' : '密集'}
+            {hud.huddleOverheated ? m.huddleOverheatedShort : m.huddleShort}
           </span>
-          <span className="text-[10px] text-[#d6cba8] whitespace-nowrap">長押し</span>
+          <span className="text-[10px] text-[#d6cba8] whitespace-nowrap">{m.holdHint}</span>
           <div className="h-1.5 w-full rounded-full bg-[#120e0a] overflow-hidden">
             <div
               ref={huddleBarRef}
@@ -168,18 +172,18 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         <button
           type="button"
           tabIndex={-1}
-          aria-label="どんぐり衝撃波"
+          aria-label={m.shockwaveAria}
           onPointerDown={(e) => {
             e.stopPropagation();
             e.preventDefault();
             onTriggerShockwave();
           }}
-          className="wood-plaque rounded-xl w-16 h-16 px-1.5 py-2 flex flex-col items-center justify-between cursor-pointer touch-none active:scale-95 transition-transform"
+          className="wood-plaque rounded-xl min-w-[68px] w-auto h-16 px-2 py-2 flex flex-col items-center justify-between cursor-pointer touch-none active:scale-95 transition-transform"
         >
           <span className="text-[11px] font-bold text-[#fde047] leading-tight whitespace-nowrap">
-            衝撃波
+            {m.shockwaveShort}
           </span>
-          <span className="text-[10px] text-[#d6cba8] whitespace-nowrap">周囲ひるむ</span>
+          <span className="text-[10px] text-[#d6cba8] whitespace-nowrap">{m.shockwaveHint}</span>
           <div className="h-1.5 w-full rounded-full bg-[#120e0a] overflow-hidden">
             <div
               ref={shockBarRef}
@@ -192,18 +196,18 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         <button
           type="button"
           tabIndex={-1}
-          aria-label="一斉ダッシュ"
+          aria-label={m.dashAria}
           onPointerDown={(e) => {
             e.stopPropagation();
             e.preventDefault();
             onTriggerDash();
           }}
-          className="wood-plaque border-[#fbbf24] rounded-xl w-[74px] h-[72px] px-1.5 py-2 flex flex-col items-center justify-between cursor-pointer touch-none active:scale-95 transition-transform"
+          className="wood-plaque border-[#fbbf24] rounded-xl min-w-[74px] w-auto h-[72px] px-2.5 py-2 flex flex-col items-center justify-between cursor-pointer touch-none active:scale-95 transition-transform"
         >
           <span className="font-display text-xs font-black text-[#fbbf24] leading-tight whitespace-nowrap">
-            ダッシュ
+            {m.dashShort}
           </span>
-          <span className="text-[10px] text-[#fef3c7] whitespace-nowrap">無敵加速</span>
+          <span className="text-[10px] text-[#fef3c7] whitespace-nowrap">{m.dashHint}</span>
           <div className="h-1.5 w-full rounded-full bg-[#120e0a] overflow-hidden">
             <div
               ref={dashBarRef}

@@ -1,3 +1,4 @@
+import { getTranslations } from '../i18n';
 import { GameSimulation } from './engine';
 import {
   ARENA_HEIGHT,
@@ -10,6 +11,9 @@ import {
   Predator,
   TerrainZone,
 } from './types';
+
+const CANVAS_FONT_STACK =
+  '"M PLUS Rounded 1c", "Noto Sans JP", "Noto Sans SC", "Noto Sans KR", "Noto Sans Georgian", "Noto Sans Canadian Aboriginal", "Noto Sans", sans-serif';
 
 interface FloorDetail {
   x: number;
@@ -143,16 +147,18 @@ export function renderSimulation(
     ctx.drawImage(getStaticArenaCanvas(), sx, sy, sw, sh, sx, sy, sw, sh);
   }
 
+  const canvasText = getTranslations(sim.locale).canvas;
+
   // Forest terrain gimmicks (wind zones, mud bogs, hunter pitfalls)
   for (let i = 0; i < sim.terrainZones.length; i++) {
     const tz = sim.terrainZones[i];
     if (!tz.active) continue;
-    drawTerrainZone(ctx, tz, nowSec);
+    drawTerrainZone(ctx, tz, nowSec, canvasText);
   }
 
   // Sanctuary Gate (when active)
   if (sim.gate.active) {
-    drawSanctuaryGate(ctx, sim.gate.x, sim.gate.y, sim.gate.radius, sim.gate.openProgress, nowSec);
+    drawSanctuaryGate(ctx, sim.gate.x, sim.gate.y, sim.gate.radius, sim.gate.openProgress, nowSec, canvasText.sanctuaryGate);
   }
 
   // Swarm Guide Ring on ground
@@ -212,7 +218,7 @@ export function renderSimulation(
   for (let i = 0; i < sim.goldenNuts.length; i++) {
     const gn = sim.goldenNuts[i];
     if (!gn.active) continue;
-    drawGoldenNut(ctx, gn, nowSec);
+    drawGoldenNut(ctx, gn, nowSec, canvasText.goldenNut);
   }
 
   // Obstacles (rocks & fallen logs)
@@ -233,7 +239,7 @@ export function renderSimulation(
   for (let i = 0; i < sim.predators.length; i++) {
     const p = sim.predators[i];
     if (p.kind !== 'crow') {
-      drawPredator(ctx, p, nowSec);
+      drawPredator(ctx, p, nowSec, canvasText.chewing);
     }
   }
 
@@ -241,7 +247,7 @@ export function renderSimulation(
   for (let i = 0; i < sim.predators.length; i++) {
     const p = sim.predators[i];
     if (p.kind === 'crow') {
-      drawPredator(ctx, p, nowSec);
+      drawPredator(ctx, p, nowSec, canvasText.chewing);
     }
   }
 
@@ -261,7 +267,7 @@ export function renderSimulation(
 
   // Floating texts
   ctx.save();
-  ctx.font = '800 16px "M PLUS Rounded 1c", sans-serif';
+  ctx.font = `800 16px ${CANVAS_FONT_STACK}`;
   ctx.textAlign = 'center';
   for (let i = 0; i < sim.floatingTexts.length; i++) {
     const ft = sim.floatingTexts[i];
@@ -288,7 +294,7 @@ export function renderSimulation(
     const screenX = sim.gate.x - camLeft;
     const screenY = sim.gate.y - camTop;
     if (screenX < 40 || screenX > viewportW - 40 || screenY < 40 || screenY > viewportH - 40) {
-      drawOffscreenGateIndicator(ctx, viewportW, viewportH, screenX, screenY, nowSec);
+      drawOffscreenGateIndicator(ctx, viewportW, viewportH, screenX, screenY, nowSec, canvasText.toGateArrow);
     }
   }
 }
@@ -436,7 +442,12 @@ function drawGuideRing(ctx: CanvasRenderingContext2D, sim: GameSimulation, nowSe
   ctx.restore();
 }
 
-function drawTerrainZone(ctx: CanvasRenderingContext2D, zone: TerrainZone, nowSec: number): void {
+function drawTerrainZone(
+  ctx: CanvasRenderingContext2D,
+  zone: TerrainZone,
+  nowSec: number,
+  labels: { windZone: string; mudBog: string; pitfall: string; closed: string }
+): void {
   ctx.save();
   ctx.translate(zone.x, zone.y);
 
@@ -473,13 +484,13 @@ function drawTerrainZone(ctx: CanvasRenderingContext2D, zone: TerrainZone, nowSe
     ctx.arc(0, 0, zone.radius - 3, -Math.PI / 2, -Math.PI / 2 + lifeRatio * Math.PI * 2);
     ctx.stroke();
 
-    ctx.font = '800 12px "M PLUS Rounded 1c", sans-serif';
+    ctx.font = `800 12px ${CANVAS_FONT_STACK}`;
     ctx.textAlign = 'center';
     ctx.lineWidth = 3;
     ctx.strokeStyle = 'rgba(12, 28, 32, 0.78)';
-    ctx.strokeText('風ゾーン', 0, zone.radius - 10);
+    ctx.strokeText(labels.windZone, 0, zone.radius - 10);
     ctx.fillStyle = 'rgba(186, 230, 253, 0.88)';
-    ctx.fillText('風ゾーン', 0, zone.radius - 10);
+    ctx.fillText(labels.windZone, 0, zone.radius - 10);
   } else if (zone.kind === 'mud') {
     // Organic bog puddle silhouette
     ctx.fillStyle = 'rgba(68, 43, 22, 0.74)';
@@ -503,13 +514,13 @@ function drawTerrainZone(ctx: CanvasRenderingContext2D, zone: TerrainZone, nowSe
     ctx.arc(-zone.radius * 0.3, zone.radius * 0.18, 3 + (1 - bubble) * 3, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.font = '800 12px "M PLUS Rounded 1c", sans-serif';
+    ctx.font = `800 12px ${CANVAS_FONT_STACK}`;
     ctx.textAlign = 'center';
     ctx.lineWidth = 3;
     ctx.strokeStyle = 'rgba(20, 12, 6, 0.82)';
-    ctx.strokeText('泥沼', 0, 4);
+    ctx.strokeText(labels.mudBog, 0, 4);
     ctx.fillStyle = 'rgba(214, 180, 140, 0.86)';
-    ctx.fillText('泥沼', 0, 4);
+    ctx.fillText(labels.mudBog, 0, 4);
   } else {
     // Pitfall trap (open for unlimited acorns & predators; closes for 15s only when an enemy falls in)
     const isOpen = zone.cooldownTimer <= 0;
@@ -544,13 +555,13 @@ function drawTerrainZone(ctx: CanvasRenderingContext2D, zone: TerrainZone, nowSe
       ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.font = '800 11px "M PLUS Rounded 1c", sans-serif';
+      ctx.font = `800 11px ${CANVAS_FONT_STACK}`;
       ctx.textAlign = 'center';
       ctx.lineWidth = 3;
       ctx.strokeStyle = '#140c07';
-      ctx.strokeText('落とし穴', 0, zone.radius + 14);
+      ctx.strokeText(labels.pitfall, 0, zone.radius + 14);
       ctx.fillStyle = '#fde68a';
-      ctx.fillText('落とし穴', 0, zone.radius + 14);
+      ctx.fillText(labels.pitfall, 0, zone.radius + 14);
     } else {
       const readyProgress = Math.max(0, Math.min(1, 1 - zone.cooldownTimer / 15));
       ctx.strokeStyle = 'rgba(168, 162, 158, 0.52)';
@@ -559,20 +570,20 @@ function drawTerrainZone(ctx: CanvasRenderingContext2D, zone: TerrainZone, nowSe
       ctx.arc(0, 0, zone.radius, -Math.PI / 2, -Math.PI / 2 + readyProgress * Math.PI * 2);
       ctx.stroke();
 
-      ctx.font = '800 11px "M PLUS Rounded 1c", sans-serif';
+      ctx.font = `800 11px ${CANVAS_FONT_STACK}`;
       ctx.textAlign = 'center';
       ctx.lineWidth = 3;
       ctx.strokeStyle = '#140c07';
-      ctx.strokeText('閉鎖中', 0, 4);
+      ctx.strokeText(labels.closed, 0, 4);
       ctx.fillStyle = 'rgba(214, 203, 168, 0.85)';
-      ctx.fillText('閉鎖中', 0, 4);
+      ctx.fillText(labels.closed, 0, 4);
     }
   }
 
   ctx.restore();
 }
 
-function drawGoldenNut(ctx: CanvasRenderingContext2D, gn: GoldenNut, nowSec: number): void {
+function drawGoldenNut(ctx: CanvasRenderingContext2D, gn: GoldenNut, nowSec: number, label: string): void {
   const bob = Math.sin(gn.bobPhase) * 4.5;
   ctx.save();
   ctx.translate(gn.x, gn.y + bob);
@@ -629,13 +640,13 @@ function drawGoldenNut(ctx: CanvasRenderingContext2D, gn: GoldenNut, nowSec: num
   ctx.lineTo(2, -16);
   ctx.stroke();
 
-  ctx.font = '900 12px "M PLUS Rounded 1c", sans-serif';
+  ctx.font = `900 12px ${CANVAS_FONT_STACK}`;
   ctx.textAlign = 'center';
   ctx.lineWidth = 3.5;
   ctx.strokeStyle = '#451a03';
-  ctx.strokeText('黄金の木の実', 0, -24);
+  ctx.strokeText(label, 0, -24);
   ctx.fillStyle = '#fef08a';
-  ctx.fillText('黄金の木の実', 0, -24);
+  ctx.fillText(label, 0, -24);
   ctx.restore();
 }
 
@@ -645,7 +656,8 @@ function drawSanctuaryGate(
   y: number,
   radius: number,
   openProgress: number,
-  nowSec: number
+  nowSec: number,
+  label: string
 ): void {
   ctx.save();
   ctx.translate(x, y);
@@ -685,13 +697,13 @@ function drawSanctuaryGate(
   ctx.stroke();
 
   ctx.setLineDash([]);
-  ctx.font = '900 18px "M PLUS Rounded 1c", sans-serif';
+  ctx.font = `900 18px ${CANVAS_FONT_STACK}`;
   ctx.textAlign = 'center';
   ctx.lineWidth = 4;
   ctx.strokeStyle = '#052e16';
-  ctx.strokeText('脱出の巣穴', 0, -r - 12);
+  ctx.strokeText(label, 0, -r - 12);
   ctx.fillStyle = '#6ee7b7';
-  ctx.fillText('脱出の巣穴', 0, -r - 12);
+  ctx.fillText(label, 0, -r - 12);
   ctx.restore();
 }
 
@@ -701,7 +713,8 @@ function drawOffscreenGateIndicator(
   viewportH: number,
   screenX: number,
   screenY: number,
-  nowSec: number
+  nowSec: number,
+  label: string
 ): void {
   const cx = viewportW / 2;
   const cy = viewportH / 2;
@@ -737,13 +750,13 @@ function drawOffscreenGateIndicator(
   ctx.stroke();
 
   ctx.rotate(-angle);
-  ctx.font = '800 13px "M PLUS Rounded 1c", sans-serif';
+  ctx.font = `800 13px ${CANVAS_FONT_STACK}`;
   ctx.textAlign = 'center';
   ctx.lineWidth = 3;
   ctx.strokeStyle = '#052e16';
-  ctx.strokeText('巣穴へ!', 0, -20);
+  ctx.strokeText(label, 0, -20);
   ctx.fillStyle = '#a7f3d0';
-  ctx.fillText('巣穴へ!', 0, -20);
+  ctx.fillText(label, 0, -20);
   ctx.restore();
 }
 
@@ -1216,7 +1229,7 @@ function drawPredatorTelegraph(ctx: CanvasRenderingContext2D, p: Predator, nowSe
   ctx.restore();
 }
 
-function drawPredator(ctx: CanvasRenderingContext2D, p: Predator, nowSec: number): void {
+function drawPredator(ctx: CanvasRenderingContext2D, p: Predator, nowSec: number, chewingLabel: string): void {
   ctx.save();
   ctx.translate(p.x, p.y);
 
@@ -1512,9 +1525,9 @@ function drawPredator(ctx: CanvasRenderingContext2D, p: Predator, nowSec: number
 
   ctx.restore();
 
-  // Status icon above predator (Windup "!", Chewing "モグモグ", Stunned "★")
+  // Status icon above predator (Windup "!", Chewing label, Stunned "★")
   if (p.state === 'windup') {
-    ctx.font = '900 18px "M PLUS Rounded 1c", sans-serif';
+    ctx.font = `900 18px ${CANVAS_FONT_STACK}`;
     ctx.textAlign = 'center';
     ctx.lineWidth = 4;
     ctx.strokeStyle = '#4c0519';
@@ -1531,13 +1544,13 @@ function drawPredator(ctx: CanvasRenderingContext2D, p: Predator, nowSec: number
       ctx.fill();
     }
   } else if (p.state === 'chew') {
-    ctx.font = '800 13px "M PLUS Rounded 1c", sans-serif';
+    ctx.font = `800 13px ${CANVAS_FONT_STACK}`;
     ctx.textAlign = 'center';
     ctx.lineWidth = 3;
     ctx.strokeStyle = '#1c1610';
-    ctx.strokeText('モグモグ', 0, -p.radius - 10);
+    ctx.strokeText(chewingLabel, 0, -p.radius - 10);
     ctx.fillStyle = '#fed7aa';
-    ctx.fillText('モグモグ', 0, -p.radius - 10);
+    ctx.fillText(chewingLabel, 0, -p.radius - 10);
   }
 
   ctx.restore();

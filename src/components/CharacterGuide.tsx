@@ -1,120 +1,49 @@
 import React, { useState } from 'react';
+import { getTranslations, LocaleCode } from '../i18n';
 
 type GuideTab = 'allies' | 'enemies' | 'gimmicks';
+type GuideEntryId =
+  | 'normal'
+  | 'angel'
+  | 'panic'
+  | 'katana'
+  | 'squirrel'
+  | 'boar'
+  | 'fox'
+  | 'crow'
+  | 'bear'
+  | 'boss'
+  | 'wind'
+  | 'mud'
+  | 'pitfall'
+  | 'golden';
 
-interface GuideEntry {
-  id: string;
-  name: string;
-  role: string;
-  description: string;
+interface GuideMeta {
+  id: GuideEntryId;
   accentColor: string;
 }
 
-const ALLY_ENTRIES: GuideEntry[] = [
-  {
-    id: 'normal',
-    name: 'ふつうのどんぐり',
-    role: '基本の群れ',
-    description: '50匹の仲間と歩調を合わせて森を駆け抜け、巣穴を目指す。',
-    accentColor: '#fbbf24',
-  },
-  {
-    id: 'angel',
-    name: '天使どんぐり',
-    role: 'バリア · 減速オーラ',
-    description: '捕食を1回防ぎ、周囲の天敵の動きを少し遅くする。',
-    accentColor: '#fef08a',
-  },
-  {
-    id: 'panic',
-    name: 'ぴんくどんぐり',
-    role: '高速 · すり抜け回避',
-    description: '移動が速くダッシュ無敵が長い。たまに攻撃をかわす。',
-    accentColor: '#f9a8d4',
-  },
-  {
-    id: 'katana',
-    name: '侍どんぐり',
-    role: 'バリア · 反撃スタン',
-    description: '1回耐えながら、襲ってきた天敵を斬ってひるませる。',
-    accentColor: '#fca5a5',
-  },
+const ALLY_META: GuideMeta[] = [
+  { id: 'normal', accentColor: '#fbbf24' },
+  { id: 'angel', accentColor: '#fef08a' },
+  { id: 'panic', accentColor: '#f9a8d4' },
+  { id: 'katana', accentColor: '#fca5a5' },
 ];
 
-const ENEMY_ENTRIES: GuideEntry[] = [
-  {
-    id: 'squirrel',
-    name: 'リス',
-    role: '第1波〜 · 素早い飛びつき',
-    description: '近くのどんぐりを狙い、赤い予告線のあと飛びかかる。',
-    accentColor: '#fb923c',
-  },
-  {
-    id: 'boar',
-    name: 'イノシシ',
-    role: '第1波〜 · 直線突進',
-    description: '赤い帯の進路へ猛突進。岩や壁にぶつかると気絶する。',
-    accentColor: '#d6cba8',
-  },
-  {
-    id: 'fox',
-    name: '先読みキツネ',
-    role: '10秒〜 · 先回り＆端封じ',
-    description: '逃げ先を読んで先回りし、接触でも食べる。端や角で加速。',
-    accentColor: '#fdba74',
-  },
-  {
-    id: 'crow',
-    name: 'カラス',
-    role: '第2波〜 · 上空急降下',
-    description: '群れの周りを飛び回り、狙った地点へ上空から急降下。',
-    accentColor: '#94a3b8',
-  },
-  {
-    id: 'bear',
-    name: 'クマ',
-    role: '第2波〜 · 広範囲なぎ払い',
-    description: '足は遅いが、赤い大きな円に入った群れをまとめて襲う。',
-    accentColor: '#c08457',
-  },
-  {
-    id: 'boss',
-    name: '森のヌシ',
-    role: '40秒出現 · ボス',
-    description: '連続突進・踏みつけ・危険地帯を操る。突進を岩や落とし穴に誘導すると大ひるみ！',
-    accentColor: '#fda4af',
-  },
+const ENEMY_META: GuideMeta[] = [
+  { id: 'squirrel', accentColor: '#fb923c' },
+  { id: 'boar', accentColor: '#d6cba8' },
+  { id: 'fox', accentColor: '#fdba74' },
+  { id: 'crow', accentColor: '#94a3b8' },
+  { id: 'bear', accentColor: '#c08457' },
+  { id: 'boss', accentColor: '#fda4af' },
 ];
 
-const GIMMICK_ENTRIES: GuideEntry[] = [
-  {
-    id: 'wind',
-    name: '風ゾーン',
-    role: 'ランダムに1つ · 期間限定',
-    description: '一定時間だけランダムに出現。入ると群れが加速し、消えた後も確率で再び現れる。',
-    accentColor: '#7dd3fc',
-  },
-  {
-    id: 'mud',
-    name: '泥沼',
-    role: '広いぬかるみ · 足止め',
-    description: '大きな泥の沼。上を通るとどんぐりも地上を走る天敵も移動速度が落ちる。',
-    accentColor: '#d6b48c',
-  },
-  {
-    id: 'pitfall',
-    name: '落とし穴',
-    role: 'マップに1つ · 敵で閉鎖',
-    description: 'どんぐりは何匹でも落ち、敵が落ちた時だけ15秒間閉じる。ボス以外の地上天敵は一撃！',
-    accentColor: '#fde68a',
-  },
-  {
-    id: 'golden',
-    name: '黄金の木の実',
-    role: '超低確率 · 全員無敵',
-    description: 'ごくまれに森へ現れる希少な木の実。拾うと4.5秒間すべてのどんぐりが無敵に。',
-    accentColor: '#fde047',
-  },
+const GIMMICK_META: GuideMeta[] = [
+  { id: 'wind', accentColor: '#7dd3fc' },
+  { id: 'mud', accentColor: '#d6b48c' },
+  { id: 'pitfall', accentColor: '#fde68a' },
+  { id: 'golden', accentColor: '#fde047' },
 ];
 
 function renderPortrait(id: string): React.ReactNode {
@@ -291,28 +220,34 @@ function renderPortrait(id: string): React.ReactNode {
   }
 }
 
-export const CharacterGuide: React.FC = () => {
+interface CharacterGuideProps {
+  locale: LocaleCode;
+}
+
+export const CharacterGuide: React.FC<CharacterGuideProps> = ({ locale }) => {
   const [tab, setTab] = useState<GuideTab>('enemies');
-  const entries =
+  const g = getTranslations(locale).guide;
+
+  const metaList =
     tab === 'allies'
-      ? ALLY_ENTRIES
+      ? ALLY_META
       : tab === 'gimmicks'
-      ? GIMMICK_ENTRIES
-      : ENEMY_ENTRIES;
+      ? GIMMICK_META
+      : ENEMY_META;
 
   return (
     <section
-      aria-label="キャラクター・ギミック図鑑"
+      aria-label={g.ariaLabel}
       className="wood-plaque rounded-xl p-4 sm:p-5 w-full max-w-md pointer-events-auto flex flex-col gap-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-display text-sm sm:text-base font-black text-[#fef3c7] whitespace-nowrap">
-          森の図鑑
+          {g.title}
         </h2>
         <div
           role="tablist"
-          aria-label="図鑑カテゴリ"
-          className="inline-flex p-0.5 rounded-lg bg-[#14100b] border border-[#6e5536]"
+          aria-label={g.tabListAria}
+          className="inline-flex flex-wrap p-0.5 rounded-lg bg-[#14100b] border border-[#6e5536]"
         >
           <button
             type="button"
@@ -325,7 +260,7 @@ export const CharacterGuide: React.FC = () => {
                 : 'text-[#d6cba8] hover:text-[#fef3c7]'
             }`}
           >
-            天敵 (6)
+            {g.tabEnemies(ENEMY_META.length)}
           </button>
           <button
             type="button"
@@ -338,7 +273,7 @@ export const CharacterGuide: React.FC = () => {
                 : 'text-[#d6cba8] hover:text-[#fef3c7]'
             }`}
           >
-            なかま (4)
+            {g.tabAllies(ALLY_META.length)}
           </button>
           <button
             type="button"
@@ -351,33 +286,36 @@ export const CharacterGuide: React.FC = () => {
                 : 'text-[#d6cba8] hover:text-[#fef3c7]'
             }`}
           >
-            ギミック (4)
+            {g.tabGimmicks(GIMMICK_META.length)}
           </button>
         </div>
       </div>
 
       <ul className="divide-y divide-[#6e5536]/45">
-        {entries.map((entry) => (
-          <li key={entry.id} className="py-2 first:pt-0.5 last:pb-0 flex items-center gap-3">
-            {renderPortrait(entry.id)}
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                <span
-                  className="font-display text-sm font-black leading-tight"
-                  style={{ color: entry.accentColor }}
-                >
-                  {entry.name}
-                </span>
-                <span className="text-[11px] text-[#b5a888] leading-tight">
-                  {entry.role}
-                </span>
+        {metaList.map((meta) => {
+          const copy = g.entries[meta.id];
+          return (
+            <li key={meta.id} className="py-2 first:pt-0.5 last:pb-0 flex items-center gap-3">
+              {renderPortrait(meta.id)}
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span
+                    className="font-display text-sm font-black leading-tight"
+                    style={{ color: meta.accentColor }}
+                  >
+                    {copy.name}
+                  </span>
+                  <span className="text-[11px] text-[#b5a888] leading-tight">
+                    {copy.role}
+                  </span>
+                </div>
+                <p className="text-xs text-[#e7e0cc] leading-snug mt-0.5">
+                  {copy.description}
+                </p>
               </div>
-              <p className="text-xs text-[#e7e0cc] leading-snug mt-0.5">
-                {entry.description}
-              </p>
-            </div>
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
