@@ -5,8 +5,10 @@ import {
   ARENA_WIDTH,
   Acorn,
   AcornVariant,
+  GoldenNut,
   Obstacle,
   Predator,
+  TerrainZone,
 } from './types';
 
 interface FloorDetail {
@@ -141,6 +143,13 @@ export function renderSimulation(
     ctx.drawImage(getStaticArenaCanvas(), sx, sy, sw, sh, sx, sy, sw, sh);
   }
 
+  // Forest terrain gimmicks (wind zones, mud bogs, hunter pitfalls)
+  for (let i = 0; i < sim.terrainZones.length; i++) {
+    const tz = sim.terrainZones[i];
+    if (!tz.active) continue;
+    drawTerrainZone(ctx, tz, nowSec);
+  }
+
   // Sanctuary Gate (when active)
   if (sim.gate.active) {
     drawSanctuaryGate(ctx, sim.gate.x, sim.gate.y, sim.gate.radius, sim.gate.openProgress, nowSec);
@@ -199,15 +208,23 @@ export function renderSimulation(
     drawStrayAcorn(ctx, s.x, s.y, s.bobPhase, s.variant);
   }
 
+  // Golden Nut invulnerability pickups
+  for (let i = 0; i < sim.goldenNuts.length; i++) {
+    const gn = sim.goldenNuts[i];
+    if (!gn.active) continue;
+    drawGoldenNut(ctx, gn, nowSec);
+  }
+
   // Obstacles (rocks & fallen logs)
   for (let i = 0; i < sim.obstacles.length; i++) {
     drawObstacle(ctx, sim.obstacles[i]);
   }
 
   // Alive Acorns (sorted gently by Y for depth)
+  const goldenInvuln = sim.goldenInvulnTimer > 0;
   const aliveAcorns = sim.getAliveAcorns().sort((a, b) => a.y - b.y);
   for (let i = 0; i < aliveAcorns.length; i++) {
-    drawAcorn(ctx, aliveAcorns[i], sim.dashTimer > 0);
+    drawAcorn(ctx, aliveAcorns[i], sim.dashTimer > 0, goldenInvuln);
   }
 
   // Ground predators (non-flying)
@@ -314,10 +331,38 @@ function drawGuideRing(ctx: CanvasRenderingContext2D, sim: GameSimulation, nowSe
   ctx.save();
   ctx.translate(sim.guideX, sim.guideY);
 
-  ctx.strokeStyle = sim.huddling
-    ? 'rgba(251, 191, 36, 0.68)'
-    : 'rgba(244, 238, 214, 0.36)';
-  ctx.lineWidth = sim.huddling ? 3 : 2;
+  if (sim.goldenInvulnTimer > 0) {
+    const aura = ctx.createRadialGradient(0, 0, approxR * 0.25, 0, 0, approxR * 1.18);
+    aura.addColorStop(0, 'rgba(253, 224, 71, 0.22)');
+    aura.addColorStop(1, 'rgba(250, 204, 21, 0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(0, 0, approxR * 1.18, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (sim.inMud) {
+    ctx.fillStyle = 'rgba(92, 58, 28, 0.22)';
+    ctx.beginPath();
+    ctx.arc(0, 0, approxR * 0.92, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (sim.windBoostTimer > 0) {
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.65)';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([14, 10]);
+    ctx.lineDashOffset = nowSec * 65;
+    ctx.beginPath();
+    ctx.arc(0, 0, approxR + 10, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle =
+    sim.goldenInvulnTimer > 0
+      ? 'rgba(253, 224, 71, 0.85)'
+      : sim.huddling
+      ? 'rgba(251, 191, 36, 0.68)'
+      : 'rgba(244, 238, 214, 0.36)';
+  ctx.lineWidth = sim.goldenInvulnTimer > 0 || sim.huddling ? 3 : 2;
   ctx.setLineDash(sim.huddling ? [8, 6] : [10, 10]);
   ctx.lineDashOffset = -nowSec * 28;
   ctx.beginPath();
@@ -326,10 +371,218 @@ function drawGuideRing(ctx: CanvasRenderingContext2D, sim: GameSimulation, nowSe
 
   // Center beacon pip
   ctx.setLineDash([]);
-  ctx.fillStyle = sim.huddling ? 'rgba(251, 191, 36, 0.85)' : 'rgba(254, 243, 199, 0.65)';
+  ctx.fillStyle =
+    sim.goldenInvulnTimer > 0
+      ? 'rgba(253, 224, 71, 0.95)'
+      : sim.huddling
+      ? 'rgba(251, 191, 36, 0.85)'
+      : 'rgba(254, 243, 199, 0.65)';
   ctx.beginPath();
   ctx.arc(0, 0, 5, 0, Math.PI * 2);
   ctx.fill();
+  ctx.restore();
+}
+
+function drawTerrainZone(ctx: CanvasRenderingContext2D, zone: TerrainZone, nowSec: number): void {
+  ctx.save();
+  ctx.translate(zone.x, zone.y);
+
+  if (zone.kind === 'wind') {
+    const fade = zone.lifeTimer > 0 && zone.lifeTimer < 2.2 ? Math.max(0.25, zone.lifeTimer / 2.2) : 1;
+    ctx.globalAlpha = fade;
+    const grad = ctx.createRadialGradient(0, 0, zone.radius * 0.1, 0, 0, zone.radius);
+    grad.addColorStop(0, 'rgba(110, 231, 183, 0.24)');
+    grad.addColorStop(0.7, 'rgba(56, 189, 248, 0.16)');
+    grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, zone.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Swirling wind streamlines
+    const spin = nowSec * 2.6 + zone.phase;
+    for (let i = 0; i < 3; i++) {
+      const a0 = spin + (i * Math.PI * 2) / 3;
+      const r = zone.radius * (0.42 + i * 0.18);
+      ctx.strokeStyle = i % 2 === 0 ? 'rgba(125, 211, 252, 0.68)' : 'rgba(167, 243, 208, 0.62)';
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, r, a0, a0 + 1.25);
+      ctx.stroke();
+    }
+
+    // Remaining active time arc around outer wind boundary
+    const lifeRatio = Math.max(0, Math.min(1, zone.lifeTimer / 10));
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.48)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, zone.radius - 3, -Math.PI / 2, -Math.PI / 2 + lifeRatio * Math.PI * 2);
+    ctx.stroke();
+
+    ctx.font = '800 12px "M PLUS Rounded 1c", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(12, 28, 32, 0.78)';
+    ctx.strokeText('風ゾーン', 0, zone.radius - 10);
+    ctx.fillStyle = 'rgba(186, 230, 253, 0.88)';
+    ctx.fillText('風ゾーン', 0, zone.radius - 10);
+  } else if (zone.kind === 'mud') {
+    // Organic bog puddle silhouette
+    ctx.fillStyle = 'rgba(68, 43, 22, 0.74)';
+    ctx.strokeStyle = 'rgba(40, 24, 12, 0.78)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, zone.radius, zone.radius * 0.86, zone.phase, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(46, 28, 14, 0.62)';
+    ctx.beginPath();
+    ctx.ellipse(-zone.radius * 0.18, zone.radius * 0.08, zone.radius * 0.58, zone.radius * 0.44, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle mud sheen & bubbles
+    const bubble = (Math.sin(nowSec * 3.2 + zone.phase) + 1) * 0.5;
+    ctx.fillStyle = 'rgba(161, 118, 76, 0.32)';
+    ctx.beginPath();
+    ctx.arc(zone.radius * 0.24, -zone.radius * 0.22, 4 + bubble * 3.5, 0, Math.PI * 2);
+    ctx.arc(-zone.radius * 0.3, zone.radius * 0.18, 3 + (1 - bubble) * 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.font = '800 12px "M PLUS Rounded 1c", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(20, 12, 6, 0.82)';
+    ctx.strokeText('泥沼', 0, 4);
+    ctx.fillStyle = 'rgba(214, 180, 140, 0.86)';
+    ctx.fillText('泥沼', 0, 4);
+  } else {
+    // Pitfall trap (open for unlimited acorns & predators; closes for 15s only when an enemy falls in)
+    const isOpen = zone.cooldownTimer <= 0;
+    ctx.fillStyle = isOpen ? 'rgba(16, 9, 5, 0.9)' : 'rgba(26, 18, 12, 0.42)';
+    ctx.beginPath();
+    ctx.arc(0, 0, zone.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (isOpen) {
+      // Inner depth rim shadow
+      ctx.strokeStyle = 'rgba(72, 44, 22, 0.8)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, zone.radius - 3, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Criss-cross twig disguise + amber hazard rim
+      ctx.strokeStyle = 'rgba(146, 94, 46, 0.72)';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-zone.radius * 0.75, -zone.radius * 0.3);
+      ctx.lineTo(zone.radius * 0.75, zone.radius * 0.3);
+      ctx.moveTo(-zone.radius * 0.55, zone.radius * 0.55);
+      ctx.lineTo(zone.radius * 0.6, -zone.radius * 0.55);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.82)';
+      ctx.lineWidth = 2.8;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.arc(0, 0, zone.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.font = '800 11px "M PLUS Rounded 1c", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#140c07';
+      ctx.strokeText('落とし穴', 0, zone.radius + 14);
+      ctx.fillStyle = '#fde68a';
+      ctx.fillText('落とし穴', 0, zone.radius + 14);
+    } else {
+      const readyProgress = Math.max(0, Math.min(1, 1 - zone.cooldownTimer / 15));
+      ctx.strokeStyle = 'rgba(168, 162, 158, 0.52)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, zone.radius, -Math.PI / 2, -Math.PI / 2 + readyProgress * Math.PI * 2);
+      ctx.stroke();
+
+      ctx.font = '800 11px "M PLUS Rounded 1c", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#140c07';
+      ctx.strokeText('閉鎖中', 0, 4);
+      ctx.fillStyle = 'rgba(214, 203, 168, 0.85)';
+      ctx.fillText('閉鎖中', 0, 4);
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawGoldenNut(ctx: CanvasRenderingContext2D, gn: GoldenNut, nowSec: number): void {
+  const bob = Math.sin(gn.bobPhase) * 4.5;
+  ctx.save();
+  ctx.translate(gn.x, gn.y + bob);
+
+  const halo = ctx.createRadialGradient(0, 0, 4, 0, 0, 32);
+  halo.addColorStop(0, 'rgba(254, 240, 138, 0.75)');
+  halo.addColorStop(0.55, 'rgba(250, 204, 21, 0.34)');
+  halo.addColorStop(1, 'rgba(250, 204, 21, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(0, 0, 32, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Rotating sun-rays
+  ctx.strokeStyle = 'rgba(254, 240, 138, 0.9)';
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 6; i++) {
+    const a = nowSec * 2.2 + (i * Math.PI) / 3;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * 16, Math.sin(a) * 16);
+    ctx.lineTo(Math.cos(a) * 23, Math.sin(a) * 23);
+    ctx.stroke();
+  }
+
+  // Golden nut body
+  ctx.fillStyle = '#facc15';
+  ctx.strokeStyle = '#451a03';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.ellipse(0, 2, 11.5, 12.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Gloss highlight
+  ctx.fillStyle = '#fef9c3';
+  ctx.beginPath();
+  ctx.ellipse(-4, 0, 3, 5.5, -0.25, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Cap & stem
+  ctx.fillStyle = '#b45309';
+  ctx.beginPath();
+  ctx.ellipse(0, -7, 12.5, 5.8, 0, Math.PI, Math.PI * 2);
+  ctx.quadraticCurveTo(12.5, -3.5, 0, -3.5);
+  ctx.quadraticCurveTo(-12.5, -3.5, -12.5, -7);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.strokeStyle = '#78350f';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(0, -12);
+  ctx.lineTo(2, -16);
+  ctx.stroke();
+
+  ctx.font = '900 12px "M PLUS Rounded 1c", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.lineWidth = 3.5;
+  ctx.strokeStyle = '#451a03';
+  ctx.strokeText('黄金の木の実', 0, -24);
+  ctx.fillStyle = '#fef08a';
+  ctx.fillText('黄金の木の実', 0, -24);
   ctx.restore();
 }
 
@@ -560,7 +813,12 @@ function getAcornSprite(
   return sprite;
 }
 
-function drawAcorn(ctx: CanvasRenderingContext2D, acorn: Acorn, isDashing: boolean): void {
+function drawAcorn(
+  ctx: CanvasRenderingContext2D,
+  acorn: Acorn,
+  isDashing: boolean,
+  goldenInvuln: boolean
+): void {
   const hop = Math.abs(Math.sin(acorn.gaitPhase)) * 3.5;
   ctx.save();
   ctx.translate(acorn.x, acorn.y);
@@ -580,13 +838,19 @@ function drawAcorn(ctx: CanvasRenderingContext2D, acorn: Acorn, isDashing: boole
   }
 
   ctx.translate(0, -hop);
+  if (goldenInvuln) {
+    ctx.fillStyle = 'rgba(253, 224, 71, 0.34)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 15, 0, Math.PI * 2);
+    ctx.fill();
+  }
   if (acorn.scaleX !== 1 || acorn.scaleY !== 1) {
     ctx.scale(acorn.scaleX, acorn.scaleY);
   }
 
   const sprite = getAcornSprite(
     acorn.variant,
-    isDashing || acorn.invulnTimer > 0,
+    isDashing || goldenInvuln || acorn.invulnTimer > 0,
     acorn.shield > 0
   );
   ctx.drawImage(sprite, -28, -28);
@@ -682,16 +946,23 @@ function drawAcornBody(
     ctx.lineTo(2.5, -1.6);
     ctx.stroke();
 
-    // Swirly dizzy eyes
-    ctx.lineWidth = 1.2;
-    for (const ex of [-3.6, 3.6]) {
+    // Swirly dizzy eyes directly on pink face
+    for (const ex of [-3.8, 3.8]) {
+      ctx.strokeStyle = '#1c1008';
+      ctx.lineWidth = 1.15;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
       ctx.beginPath();
-      ctx.arc(ex, 2.2, 2.0, 0, Math.PI * 1.7);
+      const turns = 24;
+      for (let s = 0; s <= turns; s++) {
+        const t = (s / turns) * Math.PI * 4;
+        const r = (s / turns) * 2.6;
+        const px = ex + Math.cos(t) * r;
+        const py = 2.3 + Math.sin(t) * r;
+        if (s === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
       ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(ex, 2.2, 0.8, 0, Math.PI * 2);
-      ctx.fillStyle = '#1c1008';
-      ctx.fill();
     }
 
     // Open wavy red panicked mouth

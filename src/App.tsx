@@ -8,6 +8,7 @@ import { renderSimulation } from './game/renderer';
 import { DifficultyMode, EXTRACTION_START_TIME, HudSnapshot, InputState } from './game/types';
 
 const BEST_SCORE_STORAGE_KEY = 'donguri_panic_best_score';
+const BEST_ENDLESS_STORAGE_KEY = 'donguri_panic_best_endless_time';
 
 function loadBestScore(): number {
   try {
@@ -21,6 +22,23 @@ function loadBestScore(): number {
 function saveBestScore(score: number): void {
   try {
     window.localStorage.setItem(BEST_SCORE_STORAGE_KEY, String(score));
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+}
+
+function loadBestEndlessTime(): number {
+  try {
+    const raw = window.localStorage.getItem(BEST_ENDLESS_STORAGE_KEY);
+    return raw ? Math.max(0, parseInt(raw, 10) || 0) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveBestEndlessTime(seconds: number): void {
+  try {
+    window.localStorage.setItem(BEST_ENDLESS_STORAGE_KEY, String(seconds));
   } catch {
     // Ignore storage errors in restricted environments
   }
@@ -83,7 +101,8 @@ export default function App() {
         onVictory: () => soundEngine.playVictory(),
         onDefeat: () => soundEngine.playDefeat(),
       },
-      loadBestScore()
+      loadBestScore(),
+      loadBestEndlessTime()
     );
   }
 
@@ -117,6 +136,9 @@ export default function App() {
     syncBodyState(snap.phase);
     if (snap.bestScore > loadBestScore()) {
       saveBestScore(snap.bestScore);
+    }
+    if (snap.bestEndlessTime > loadBestEndlessTime()) {
+      saveBestEndlessTime(snap.bestEndlessTime);
     }
     setHud(snap);
   }, [syncBodyState]);
@@ -328,6 +350,10 @@ export default function App() {
     let lastGate = sim.gate.active;
     let lastHuddling = sim.huddling;
     let lastOverheated = sim.huddleOverheated;
+    let lastGoldenSec = Math.ceil(sim.goldenInvulnTimer);
+    let lastWindSec = Math.ceil(sim.windBoostTimer);
+    let lastInMud = sim.inMud;
+    let lastBossStuns = sim.bossStuns;
     let lastSecond = -1;
     let lastDashPct = -1;
     let lastShockPct = -1;
@@ -398,9 +424,12 @@ export default function App() {
         huddleBarRef.current.dataset.init = '1';
         huddleBarRef.current.style.transform = `scaleX(${huddlePct / 100})`;
       }
-      const sec = sim.gate.active
-        ? Math.ceil(sim.extractionTimeLeft)
-        : Math.max(0, Math.ceil(EXTRACTION_START_TIME - sim.elapsedTime));
+      const sec =
+        sim.difficulty === 'endless'
+          ? Math.floor(sim.elapsedTime)
+          : sim.gate.active
+          ? Math.ceil(sim.extractionTimeLeft)
+          : Math.max(0, Math.ceil(EXTRACTION_START_TIME - sim.elapsedTime));
       if (timerTextRef.current && sec !== lastSecond) {
         lastSecond = sec;
         timerTextRef.current.textContent = `${sec}秒`;
@@ -409,6 +438,8 @@ export default function App() {
       // Sync React HUD only on discrete state transitions
       const aliveNow = sim.getAliveAcorns().length;
       const bossActiveNow = sim.predators.some((p) => p.kind === 'boss');
+      const goldenSecNow = Math.ceil(sim.goldenInvulnTimer);
+      const windSecNow = Math.ceil(sim.windBoostTimer);
       if (
         aliveNow !== lastAlive ||
         sim.rescuedAcorns !== lastRescued ||
@@ -417,7 +448,11 @@ export default function App() {
         sim.phase !== lastPhase ||
         sim.gate.active !== lastGate ||
         sim.huddling !== lastHuddling ||
-        sim.huddleOverheated !== lastOverheated
+        sim.huddleOverheated !== lastOverheated ||
+        goldenSecNow !== lastGoldenSec ||
+        windSecNow !== lastWindSec ||
+        sim.inMud !== lastInMud ||
+        sim.bossStuns !== lastBossStuns
       ) {
         lastAlive = aliveNow;
         lastRescued = sim.rescuedAcorns;
@@ -427,6 +462,10 @@ export default function App() {
         lastGate = sim.gate.active;
         lastHuddling = sim.huddling;
         lastOverheated = sim.huddleOverheated;
+        lastGoldenSec = goldenSecNow;
+        lastWindSec = windSecNow;
+        lastInMud = sim.inMud;
+        lastBossStuns = sim.bossStuns;
         pausedDrawn = false;
         syncHudSnapshot();
       }
@@ -503,6 +542,7 @@ export default function App() {
         <TitleOverlay
           difficulty={difficulty}
           bestScore={hud.bestScore}
+          bestEndlessTime={hud.bestEndlessTime}
           onSelectDifficulty={handleSelectDifficulty}
           onStart={() => startOrRestart(difficulty)}
         />

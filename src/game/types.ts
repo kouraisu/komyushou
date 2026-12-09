@@ -1,6 +1,6 @@
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 export type GameOutcome = 'none' | 'victory' | 'defeat';
-export type DifficultyMode = 'normal' | 'hard';
+export type DifficultyMode = 'normal' | 'hard' | 'endless';
 
 export interface Vec2 {
   x: number;
@@ -14,6 +14,28 @@ export interface Obstacle {
   radius: number;
   kind: 'rock' | 'log';
   angle: number;
+}
+
+export type TerrainZoneKind = 'wind' | 'mud' | 'pitfall';
+
+export interface TerrainZone {
+  id: number;
+  kind: TerrainZoneKind;
+  x: number;
+  y: number;
+  radius: number;
+  cooldownTimer: number;
+  lifeTimer: number;
+  active: boolean;
+  phase: number;
+}
+
+export interface GoldenNut {
+  id: number;
+  x: number;
+  y: number;
+  bobPhase: number;
+  active: boolean;
 }
 
 export type AcornVariant = 'normal' | 'angel' | 'panic' | 'katana';
@@ -157,6 +179,11 @@ export interface HudSnapshot {
   predatorCount: number;
   score: number;
   bestScore: number;
+  bestEndlessTime: number;
+  bossStuns: number;
+  goldenInvulnLeft: number;
+  windBoostLeft: number;
+  inMud: boolean;
   rank: 'S' | 'A' | 'B' | 'C';
   rareCounts: {
     angel: number;

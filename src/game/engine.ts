@@ -10,6 +10,7 @@ import {
   FloatingText,
   GameOutcome,
   GamePhase,
+  GoldenNut,
   HazardZone,
   HudSnapshot,
   INITIAL_ACORN_COUNT,
@@ -22,6 +23,7 @@ import {
   PredatorKind,
   SanctuaryGate,
   StrayAcorn,
+  TerrainZone,
   Vec2,
 } from './types';
 
@@ -99,12 +101,14 @@ export function computeScoreAndRank(
   rescuedAcorns: number,
   elapsedTime: number,
   outcome: GameOutcome,
-  difficulty: DifficultyMode
+  difficulty: DifficultyMode,
+  bossStuns = 0
 ): { score: number; rank: 'S' | 'A' | 'B' | 'C' } {
   const saved = outcome === 'victory' ? rescuedAcorns + aliveAcorns : aliveAcorns + rescuedAcorns;
-  const mult = difficulty === 'hard' ? 1.35 : 1;
+  const mult = difficulty === 'hard' ? 1.35 : difficulty === 'endless' ? 1.2 : 1;
   const outcomeBonus = outcome === 'victory' ? 1500 : 0;
-  const score = Math.round((saved * 120 + Math.floor(elapsedTime) * 15 + outcomeBonus) * mult);
+  const gimmickBonus = bossStuns * 350;
+  const score = Math.round((saved * 120 + Math.floor(elapsedTime) * 15 + outcomeBonus + gimmickBonus) * mult);
   let rank: 'S' | 'A' | 'B' | 'C' = 'C';
   if (outcome === 'victory') {
     if (saved >= 36) rank = 'S';
@@ -112,7 +116,9 @@ export function computeScoreAndRank(
     else if (saved >= 10) rank = 'B';
     else rank = 'C';
   } else {
-    if (elapsedTime >= 50) rank = 'B';
+    if (elapsedTime >= 90) rank = 'S';
+    else if (elapsedTime >= 65) rank = 'A';
+    else if (elapsedTime >= 45) rank = 'B';
     else rank = 'C';
   }
   return { score, rank };
@@ -132,16 +138,51 @@ export function createArenaObstacles(): Obstacle[] {
   ];
 }
 
+export function pickRandomZoneSpot(radius: number, obstacles: Obstacle[]): Vec2 {
+  const gx = ARENA_MARGIN + 180 + Math.random() * (ARENA_WIDTH - ARENA_MARGIN * 2 - 360);
+  const gy = ARENA_MARGIN + 180 + Math.random() * (ARENA_HEIGHT - ARENA_MARGIN * 2 - 360);
+  const pushed = resolveObstaclePush({ x: gx, y: gy }, radius + 18, obstacles);
+  return { x: pushed.x, y: pushed.y };
+}
+
+export function createArenaTerrainZones(obstacles: Obstacle[] = createArenaObstacles()): TerrainZone[] {
+  const cx = ARENA_WIDTH / 2;
+  const cy = ARENA_HEIGHT / 2;
+  const windSpot = pickRandomZoneSpot(95, obstacles);
+  return [
+    // Single timed wind gust zone (appears randomly, fades out, may respawn by chance)
+    {
+      id: 101,
+      kind: 'wind',
+      x: windSpot.x,
+      y: windSpot.y,
+      radius: 95,
+      cooldownTimer: 0,
+      lifeTimer: 10.0,
+      active: true,
+      phase: 0,
+    },
+    // Larger mud bogs (slow both acorns and ground predators)
+    { id: 104, kind: 'mud', x: cx - 280, y: cy - 330, radius: 138, cooldownTimer: 0, lifeTimer: 0, active: true, phase: 0.4 },
+    { id: 105, kind: 'mud', x: cx + 570, y: cy + 15, radius: 145, cooldownTimer: 0, lifeTimer: 0, active: true, phase: 2.0 },
+    { id: 106, kind: 'mud', x: cx - 280, y: cy + 330, radius: 138, cooldownTimer: 0, lifeTimer: 0, active: true, phase: 3.8 },
+    // Single hunter pitfall trap (catches Boss/predators AND careless acorns!)
+    { id: 107, kind: 'pitfall', x: cx + 240, y: cy - 110, radius: 56, cooldownTimer: 0, lifeTimer: 0, active: true, phase: 0 },
+  ];
+}
+
 export class GameSimulation {
   public phase: GamePhase = 'title';
   public outcome: GameOutcome = 'none';
   public difficulty: DifficultyMode = 'normal';
 
   public obstacles: Obstacle[] = createArenaObstacles();
+  public terrainZones: TerrainZone[] = createArenaTerrainZones();
   public acorns: Acorn[] = [];
   public predators: Predator[] = [];
   public hazardZones: HazardZone[] = [];
   public strays: StrayAcorn[] = [];
+  public goldenNuts: GoldenNut[] = [];
   public gate: SanctuaryGate = {
     active: false,
     x: ARENA_WIDTH - 240,
@@ -175,6 +216,11 @@ export class GameSimulation {
   public shockwaveRingX = 0;
   public shockwaveRingY = 0;
 
+  public windBoostTimer = 0;
+  public goldenInvulnTimer = 0;
+  public inMud = false;
+  public bossStuns = 0;
+
   public huddling = false;
   public huddleEnergy = 1;
   public huddleOverheated = false;
@@ -185,17 +231,24 @@ export class GameSimulation {
   public rescuedAcorns = 0;
   public eatenAcorns = 0;
   public bestScore = 0;
+  public bestEndlessTime = 0;
 
   private nextEntityId = 1;
   private spawnTimer = 1.4;
   private straySpawnTimer = 6.0;
+  private goldenNutSpawnTimer = 11.0;
   private swarmVx = 0;
   private swarmVy = 0;
   private callbacks: SimCallbacks;
 
-  constructor(callbacks: SimCallbacks = {}, initialBestScore = 0) {
+  constructor(
+    callbacks: SimCallbacks = {},
+    initialBestScore = 0,
+    initialBestEndlessTime = 0
+  ) {
     this.callbacks = callbacks;
     this.bestScore = initialBestScore;
+    this.bestEndlessTime = initialBestEndlessTime;
     for (let i = 0; i < MAX_PARTICLES; i++) {
       this.particles.push({
         active: false,
@@ -230,10 +283,12 @@ export class GameSimulation {
     this.difficulty = difficulty;
     this.outcome = 'none';
     this.obstacles = createArenaObstacles();
+    this.terrainZones = createArenaTerrainZones(this.obstacles);
     this.acorns = [];
     this.predators = [];
     this.hazardZones = [];
     this.strays = [];
+    this.goldenNuts = [];
     this.guideX = ARENA_WIDTH / 2;
     this.guideY = ARENA_HEIGHT / 2;
     this.cameraX = this.guideX;
@@ -249,6 +304,10 @@ export class GameSimulation {
     this.dashBufferTimer = 0;
     this.shockwaveCooldown = 0;
     this.shockwaveRingTimer = 0;
+    this.windBoostTimer = 0;
+    this.goldenInvulnTimer = 0;
+    this.inMud = false;
+    this.bossStuns = 0;
     this.huddling = false;
     this.huddleEnergy = 1;
     this.huddleOverheated = false;
@@ -259,6 +318,7 @@ export class GameSimulation {
     this.eatenAcorns = 0;
     this.spawnTimer = targetPhase === 'playing' ? 1.6 : 999;
     this.straySpawnTimer = 5.5;
+    this.goldenNutSpawnTimer = 20.0;
     this.gate = {
       active: false,
       x: ARENA_WIDTH - 240,
@@ -490,6 +550,8 @@ export class GameSimulation {
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     this.dashTimer = Math.max(0, this.dashTimer - dt);
     this.shockwaveCooldown = Math.max(0, this.shockwaveCooldown - dt);
+    this.windBoostTimer = Math.max(0, this.windBoostTimer - dt);
+    this.goldenInvulnTimer = Math.max(0, this.goldenInvulnTimer - dt);
 
     if (input.dashJustPressed) {
       this.dashBufferTimer = 0.12;
@@ -523,6 +585,26 @@ export class GameSimulation {
       this.triggerShockwave();
     }
 
+    // Check Wind & Mud terrain zones for the swarm guide
+    let touchingWind = false;
+    let touchingMud = false;
+    for (let i = 0; i < this.terrainZones.length; i++) {
+      const tz = this.terrainZones[i];
+      if (!tz.active) continue;
+      if (tz.kind === 'wind' && Math.hypot(this.guideX - tz.x, this.guideY - tz.y) <= tz.radius) {
+        touchingWind = true;
+      } else if (tz.kind === 'mud' && Math.hypot(this.guideX - tz.x, this.guideY - tz.y) <= tz.radius) {
+        touchingMud = true;
+      }
+    }
+    if (touchingWind) {
+      if (this.windBoostTimer <= 0.35) {
+        this.spawnFloatingText(this.guideX, this.guideY - 26, '追い風！加速！', '#38bdf8');
+      }
+      this.windBoostTimer = 2.6;
+    }
+    this.inMud = touchingMud;
+
     // Guide steering (Keyboard -> Virtual Stick -> Canvas Press/Drag Hold)
     let moveX = (input.right ? 1 : 0) - (input.left ? 1 : 0);
     let moveY = (input.down ? 1 : 0) - (input.up ? 1 : 0);
@@ -550,10 +632,13 @@ export class GameSimulation {
       }
     }
 
-    // Huddling carries a substantial speed penalty (0.67x)
+    // Huddling & mud slow movement; wind boost speeds up movement
     const prevGuideX = this.guideX;
     const prevGuideY = this.guideY;
-    const baseSpeed = this.huddling ? 250 : 375;
+    let terrainMult = 1;
+    if (this.windBoostTimer > 0) terrainMult *= 1.35;
+    if (this.inMud) terrainMult *= 0.64;
+    const baseSpeed = (this.huddling ? 250 : 375) * terrainMult;
     const speed = this.dashTimer > 0 ? baseSpeed * 1.9 : baseSpeed;
     this.guideX += moveX * speed * dt;
     this.guideY += moveY * speed * dt;
@@ -573,7 +658,9 @@ export class GameSimulation {
     this.updateWaveAndSpawning(dt);
     this.updateAcorns(dt, true);
     this.updateStrayAcorns(dt);
+    this.updateGoldenNuts(dt);
     this.updatePredators(dt);
+    this.updateTerrainZones(dt);
     this.updateHazardZones(dt);
     this.updateGateAndOutcome(dt);
 
@@ -660,7 +747,9 @@ export class GameSimulation {
   }
 
   private updateWaveAndSpawning(dt: number): void {
-    if (this.elapsedTime < 20) {
+    if (this.difficulty === 'endless') {
+      this.wave = Math.floor(this.elapsedTime / 20) + 1;
+    } else if (this.elapsedTime < 20) {
       this.wave = 1;
     } else if (this.elapsedTime < 40) {
       this.wave = 2;
@@ -672,21 +761,39 @@ export class GameSimulation {
       this.bossSpawned = true;
       this.spawnPredatorAtEdge('boss');
       const centroid = this.getSwarmCentroid();
-      this.spawnFloatingText(centroid.x, centroid.y - 45, '森のヌシ出現！よけ続けろ！', '#fda4af');
+      this.spawnFloatingText(centroid.x, centroid.y - 45, '森のヌシ出現！岩や落とし穴へ誘導！', '#fda4af');
       this.trauma = Math.min(1, this.trauma + 0.45);
       this.callbacks.onGateOpen?.();
     }
 
-    if (!this.gate.active && this.elapsedTime >= EXTRACTION_START_TIME) {
+    if (
+      this.difficulty !== 'endless' &&
+      !this.gate.active &&
+      this.elapsedTime >= EXTRACTION_START_TIME
+    ) {
       this.openSanctuaryGate();
     }
 
     const hardBonus = this.difficulty === 'hard' ? 2 : 0;
+    const endlessExtra =
+      this.difficulty === 'endless' && this.elapsedTime > 40
+        ? Math.min(6, Math.floor((this.elapsedTime - 40) / 25))
+        : 0;
     const nonBossCount = this.predators.filter((p) => p.kind !== 'boss').length;
     const maxNonBoss =
-      this.wave === 1 ? 5 + hardBonus : this.wave === 2 ? 8 + hardBonus : 4 + hardBonus;
+      this.wave === 1
+        ? 5 + hardBonus
+        : this.wave === 2
+        ? 8 + hardBonus
+        : 4 + hardBonus + endlessExtra;
     const spawnInterval =
-      this.wave === 1 ? 4.8 : this.wave === 2 ? 3.5 : 3.4;
+      this.difficulty === 'endless' && this.elapsedTime > 40
+        ? Math.max(1.9, 3.3 - (this.elapsedTime - 40) * 0.015)
+        : this.wave === 1
+        ? 4.8
+        : this.wave === 2
+        ? 3.5
+        : 3.4;
 
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0 && nonBossCount < maxNonBoss) {
@@ -718,24 +825,53 @@ export class GameSimulation {
       this.straySpawnTimer = 7.5;
       const activeStrays = this.strays.filter((s) => s.active).length;
       if (activeStrays < 3) {
-        const sx = ARENA_MARGIN + 150 + Math.random() * (ARENA_WIDTH - ARENA_MARGIN * 2 - 300);
-        const sy = ARENA_MARGIN + 150 + Math.random() * (ARENA_HEIGHT - ARENA_MARGIN * 2 - 300);
-        const pushed = resolveObstaclePush({ x: sx, y: sy }, 28, this.obstacles);
-        const rRoll = Math.random();
-        let strayVariant: AcornVariant = 'normal';
-        if (rRoll < 0.09) strayVariant = 'angel';
-        else if (rRoll < 0.18) strayVariant = 'panic';
-        else if (rRoll < 0.27) strayVariant = 'katana';
-        this.strays.push({
+        this.spawnRandomStrayAcorn();
+      }
+    }
+
+    this.goldenNutSpawnTimer -= dt;
+    if (this.goldenNutSpawnTimer <= 0) {
+      this.goldenNutSpawnTimer = 18.0;
+      const activeNuts = this.goldenNuts.filter((n) => n.active).length;
+      const spawnChance = this.difficulty === 'endless' ? 0.14 : 0.1;
+      if (activeNuts === 0 && Math.random() < spawnChance) {
+        const gx = ARENA_MARGIN + 180 + Math.random() * (ARENA_WIDTH - ARENA_MARGIN * 2 - 360);
+        const gy = ARENA_MARGIN + 180 + Math.random() * (ARENA_HEIGHT - ARENA_MARGIN * 2 - 360);
+        const pushed = resolveObstaclePush({ x: gx, y: gy }, 30, this.obstacles);
+        this.goldenNuts.push({
           id: this.nextEntityId++,
           x: pushed.x,
           y: pushed.y,
           bobPhase: Math.random() * Math.PI * 2,
           active: true,
-          variant: strayVariant,
         });
       }
     }
+  }
+
+  private spawnRandomStrayAcorn(nearX?: number, nearY?: number): void {
+    const sx =
+      nearX !== undefined
+        ? nearX + (Math.random() - 0.5) * 140
+        : ARENA_MARGIN + 150 + Math.random() * (ARENA_WIDTH - ARENA_MARGIN * 2 - 300);
+    const sy =
+      nearY !== undefined
+        ? nearY + (Math.random() - 0.5) * 140
+        : ARENA_MARGIN + 150 + Math.random() * (ARENA_HEIGHT - ARENA_MARGIN * 2 - 300);
+    const pushed = resolveObstaclePush({ x: sx, y: sy }, 28, this.obstacles);
+    const rRoll = Math.random();
+    let strayVariant: AcornVariant = 'normal';
+    if (rRoll < 0.09) strayVariant = 'angel';
+    else if (rRoll < 0.18) strayVariant = 'panic';
+    else if (rRoll < 0.27) strayVariant = 'katana';
+    this.strays.push({
+      id: this.nextEntityId++,
+      x: pushed.x,
+      y: pushed.y,
+      bobPhase: Math.random() * Math.PI * 2,
+      active: true,
+      variant: strayVariant,
+    });
   }
 
   private openSanctuaryGate(): void {
@@ -793,7 +929,8 @@ export class GameSimulation {
       // Spring-damper attraction toward deterministic formation slot (rare variants move faster)
       const variantSpeedMult =
         a.variant === 'panic' ? 1.35 : a.variant === 'angel' ? 1.2 : 1.0;
-      const maxSlotSpeed = (this.dashTimer > 0 ? 780 : 540) * variantSpeedMult;
+      const windMult = this.windBoostTimer > 0 ? 1.28 : 1.0;
+      const maxSlotSpeed = (this.dashTimer > 0 ? 780 : 540) * variantSpeedMult * windMult;
       const desiredSpeed = Math.min(maxSlotSpeed, dist * 7.2 * variantSpeedMult);
       const desiredVx = dist > 0.5 ? (dx / dist) * desiredSpeed : 0;
       const desiredVy = dist > 0.5 ? (dy / dist) * desiredSpeed : 0;
@@ -913,6 +1050,43 @@ export class GameSimulation {
     }
   }
 
+  private updateGoldenNuts(dt: number): void {
+    if (this.goldenNuts.length === 0) return;
+    const aliveList = this.getAliveAcorns();
+    for (let i = 0; i < this.goldenNuts.length; i++) {
+      const gn = this.goldenNuts[i];
+      if (!gn.active) continue;
+      gn.bobPhase += dt * 4.5;
+      for (let j = 0; j < aliveList.length; j++) {
+        const a = aliveList[j];
+        if (Math.hypot(a.x - gn.x, a.y - gn.y) < 34) {
+          gn.active = false;
+          this.goldenInvulnTimer = 4.5;
+          for (let k = 0; k < aliveList.length; k++) {
+            aliveList[k].invulnTimer = Math.max(aliveList[k].invulnTimer, 4.5);
+          }
+          this.spawnFloatingText(gn.x, gn.y - 24, '黄金の守り！全員無敵！', '#fde047');
+          for (let k = 0; k < 16; k++) {
+            const ang = (k / 16) * Math.PI * 2;
+            const spd = 90 + Math.random() * 140;
+            this.spawnParticle(
+              gn.x,
+              gn.y,
+              Math.cos(ang) * spd,
+              Math.sin(ang) * spd,
+              5.5,
+              0.55,
+              '#fde047',
+              'spark'
+            );
+          }
+          this.callbacks.onRescue?.();
+          break;
+        }
+      }
+    }
+  }
+
   private findNearestAliveAcorn(x: number, y: number, aliveList: Acorn[]): Acorn | null {
     let nearest: Acorn | null = null;
     let bestDistSq = Infinity;
@@ -936,6 +1110,9 @@ export class GameSimulation {
     maxEat: number,
     attacker?: Predator
   ): number {
+    if (this.goldenInvulnTimer > 0) {
+      return 0;
+    }
     let eaten = 0;
     for (let i = 0; i < this.acorns.length; i++) {
       if (eaten >= maxEat) break;
@@ -1038,17 +1215,32 @@ export class GameSimulation {
     return false;
   }
 
+  private isInMud(x: number, y: number): boolean {
+    for (let i = 0; i < this.terrainZones.length; i++) {
+      const tz = this.terrainZones[i];
+      if (tz.kind === 'mud' && Math.hypot(x - tz.x, y - tz.y) <= tz.radius) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private updatePredators(dt: number): void {
     const aliveList = this.getAliveAcorns();
     const centroid = this.getSwarmCentroid();
-    const baseSpeedScale = this.difficulty === 'hard' ? 1.15 : 1.0;
+    const endlessBonus =
+      this.difficulty === 'endless' ? Math.min(0.45, Math.max(0, this.elapsedTime - 40) * 0.005) : 0;
+    const baseSpeedScale = (this.difficulty === 'hard' ? 1.15 : 1.0) + endlessBonus;
 
     for (let i = 0; i < this.predators.length; i++) {
       const p = this.predators[i];
-      const speedScale =
+      let speedScale =
         p.state === 'hunt' && this.isNearShieldedAngel(p.x, p.y)
           ? baseSpeedScale * 0.78
           : baseSpeedScale;
+      if (p.kind !== 'crow' && p.state === 'hunt' && this.isInMud(p.x, p.y)) {
+        speedScale *= 0.76;
+      }
       p.flashTimer = Math.max(0, p.flashTimer - dt);
       p.scaleX += (1 - p.scaleX) * Math.min(1, dt * 10);
       p.scaleY += (1 - p.scaleY) * Math.min(1, dt * 10);
@@ -1619,8 +1811,18 @@ export class GameSimulation {
     } else if (p.state === 'attack') {
       p.stateTimer -= dt;
       if (pattern === 'charge') {
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
+        const nextX = p.x + p.vx * dt;
+        const nextY = p.y + p.vy * dt;
+        let hitObstacle = false;
+        for (let o = 0; o < this.obstacles.length; o++) {
+          const obs = this.obstacles[o];
+          if (Math.hypot(nextX - obs.x, nextY - obs.y) < p.radius + obs.radius) {
+            hitObstacle = true;
+            break;
+          }
+        }
+        p.x = nextX;
+        p.y = nextY;
         p.gaitPhase += 24 * dt;
         const chargeMaxEat = this.huddling ? 6 : 4;
         const ate = this.tryEatAcornsInRadius(p.x, p.y, p.radius + 8, chargeMaxEat, p);
@@ -1630,6 +1832,19 @@ export class GameSimulation {
         const res = resolveObstaclePush({ x: p.x, y: p.y }, p.radius, this.obstacles);
         p.x = res.x;
         p.y = res.y;
+
+        if (hitObstacle) {
+          p.hasToken = false;
+          p.state = 'stunned';
+          p.stateTimer = 1.8;
+          p.vx = -p.dirX * 140;
+          p.vy = -p.dirY * 140;
+          p.flashTimer = 0.22;
+          this.bossStuns++;
+          this.trauma = Math.min(1, this.trauma + 0.32);
+          this.spawnFloatingText(p.x, p.y - p.radius - 14, 'ゴツン！ヌシがひるんだ！', '#fde047');
+          return;
+        }
       }
 
       if (p.stateTimer <= 0) {
@@ -1655,6 +1870,118 @@ export class GameSimulation {
           p.bossPattern = 'charge';
           p.state = 'chew';
           p.stateTimer = 0.65;
+        }
+      }
+    }
+  }
+
+  private updateTerrainZones(dt: number): void {
+    for (let i = 0; i < this.terrainZones.length; i++) {
+      const tz = this.terrainZones[i];
+      tz.phase += dt;
+      if (tz.cooldownTimer > 0) {
+        tz.cooldownTimer = Math.max(0, tz.cooldownTimer - dt);
+      }
+
+      if (tz.kind === 'wind') {
+        if (tz.active) {
+          tz.lifeTimer -= dt;
+          if (tz.lifeTimer <= 0) {
+            tz.active = false;
+            tz.lifeTimer = 0;
+            tz.cooldownTimer = 8.0;
+          }
+        } else if (tz.cooldownTimer <= 0) {
+          if (Math.random() < 0.42) {
+            const spot = pickRandomZoneSpot(tz.radius, this.obstacles);
+            tz.x = spot.x;
+            tz.y = spot.y;
+            tz.active = true;
+            tz.lifeTimer = 10.0;
+            this.spawnFloatingText(tz.x, tz.y - 24, 'どこかに風ゾーンが出現！', '#7dd3fc');
+          } else {
+            tz.cooldownTimer = 7.0;
+          }
+        }
+        continue;
+      }
+
+      if (tz.kind === 'pitfall' && tz.active && tz.cooldownTimer <= 0) {
+        // 1. Any non-flying predator touching the open pitfall falls in and CLOSES the trap
+        for (let j = this.predators.length - 1; j >= 0; j--) {
+          const p = this.predators[j];
+          if (p.kind === 'crow' || p.state === 'stunned') continue;
+          const dist = Math.hypot(p.x - tz.x, p.y - tz.y);
+
+          if (p.kind === 'boss') {
+            if (dist <= tz.radius + 14) {
+              tz.cooldownTimer = 15.0;
+              p.state = 'stunned';
+              p.stateTimer = 2.6;
+              p.hasToken = false;
+              const nx = dist > 0.001 ? (p.x - tz.x) / dist : 1;
+              const ny = dist > 0.001 ? (p.y - tz.y) / dist : 0;
+              p.vx = nx * 160;
+              p.vy = ny * 160;
+              p.flashTimer = 0.25;
+              this.bossStuns++;
+              this.trauma = Math.min(1, this.trauma + 0.36);
+              this.spawnFloatingText(p.x, p.y - p.radius - 16, '落とし穴！ヌシ大ひるみ！', '#fde047');
+              this.spawnRandomStrayAcorn(tz.x, tz.y);
+              for (let k = 0; k < 12; k++) {
+                const ang = (k / 12) * Math.PI * 2;
+                this.spawnParticle(tz.x, tz.y, Math.cos(ang) * 140, Math.sin(ang) * 140, 5, 0.4, '#d6cba8', 'dust');
+              }
+              break;
+            }
+            continue;
+          }
+
+          // Non-boss ground predators (squirrel, boar, fox, bear) fall straight in and close the trap
+          if (dist <= tz.radius + p.radius * 0.25) {
+            tz.cooldownTimer = 15.0;
+            p.hasToken = false;
+            this.predators.splice(j, 1);
+            this.trauma = Math.min(1, this.trauma + 0.14);
+            this.spawnFloatingText(tz.x, tz.y - 24, '天敵が落とし穴に落ちた！', '#6ee7b7');
+            for (let k = 0; k < 12; k++) {
+              const ang = (k / 12) * Math.PI * 2;
+              this.spawnParticle(tz.x, tz.y, Math.cos(ang) * 135, Math.sin(ang) * 135, 5, 0.4, '#d6cba8', 'dust');
+            }
+            break;
+          }
+        }
+
+        // 2. While trap remains open, unlimited acorns can fall in WITHOUT closing it
+        if (tz.cooldownTimer <= 0 && this.goldenInvulnTimer <= 0) {
+          let fallen = 0;
+          for (let j = 0; j < this.acorns.length; j++) {
+            const a = this.acorns[j];
+            if (!a.alive || a.rescued) continue;
+            if (Math.hypot(a.x - tz.x, a.y - tz.y) <= tz.radius * 0.85) {
+              a.alive = false;
+              this.eatenAcorns++;
+              fallen++;
+            }
+          }
+          if (fallen > 0) {
+            this.trauma = Math.min(1, this.trauma + Math.min(0.25, 0.06 * fallen));
+            this.spawnFloatingText(tz.x, tz.y - 26, `落とし穴に${fallen}匹落ちた！`, '#fb7185');
+            for (let k = 0; k < Math.min(14, 4 + fallen * 2); k++) {
+              const ang = (k / Math.min(14, 4 + fallen * 2)) * Math.PI * 2;
+              this.spawnParticle(
+                tz.x,
+                tz.y,
+                Math.cos(ang) * 120,
+                Math.sin(ang) * 120,
+                4.5,
+                0.38,
+                '#a8865e',
+                'dust'
+              );
+            }
+            this.callbacks.onChomp?.();
+          }
         }
       }
     }
@@ -1736,10 +2063,14 @@ export class GameSimulation {
       this.rescuedAcorns,
       this.elapsedTime,
       outcome,
-      this.difficulty
+      this.difficulty,
+      this.bossStuns
     );
     if (score > this.bestScore) {
       this.bestScore = score;
+    }
+    if (this.difficulty === 'endless' && Math.floor(this.elapsedTime) > this.bestEndlessTime) {
+      this.bestEndlessTime = Math.floor(this.elapsedTime);
     }
     if (outcome === 'victory') {
       this.callbacks.onVictory?.();
@@ -1794,7 +2125,8 @@ export class GameSimulation {
       this.rescuedAcorns,
       this.elapsedTime,
       this.outcome,
-      this.difficulty
+      this.difficulty,
+      this.bossStuns
     );
     return {
       phase: this.phase,
@@ -1817,6 +2149,11 @@ export class GameSimulation {
       predatorCount: this.predators.length,
       score,
       bestScore: this.bestScore,
+      bestEndlessTime: this.bestEndlessTime,
+      bossStuns: this.bossStuns,
+      goldenInvulnLeft: this.goldenInvulnTimer,
+      windBoostLeft: this.windBoostTimer,
+      inMud: this.inMud,
       rank,
       rareCounts: { angel, panic, katana },
     };

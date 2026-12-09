@@ -320,4 +320,160 @@ test('virtual analog stick and canvas hold steer swarm in pressed direction', ()
   assert.ok(end.x < mid.x - 80);
 });
 
+test('single random wind zone boosts speed and expires, while enlarged mud bog slows guide and predators', () => {
+  const windSim = new GameSimulation();
+  windSim.startRun('normal');
+  const windZones = windSim.terrainZones.filter((z) => z.kind === 'wind');
+  assert.equal(windZones.length, 1);
+  const windZone = windZones[0];
+  assert.equal(windZone.active, true);
+  windZone.x = ARENA_WIDTH / 2;
+  windZone.y = ARENA_HEIGHT / 2;
+  windSim.guideX = windZone.x;
+  windSim.guideY = windZone.y;
+  windSim.step(1 / 60, neutralInput({ right: true }));
+  assert.ok(windSim.windBoostTimer > 2.4);
+
+  const windMoveStart = windSim.guideX;
+  for (let i = 0; i < 15; i++) {
+    windSim.step(1 / 60, neutralInput({ right: true }));
+  }
+  const windDelta = windSim.guideX - windMoveStart;
+
+  // Let remaining wind lifeTimer expire -> wind zone disappears
+  windZone.lifeTimer = 0.02;
+  windSim.step(0.05, neutralInput());
+  assert.equal(windZone.active, false);
+
+  const mudSim = new GameSimulation();
+  mudSim.startRun('normal');
+  const mudZone = mudSim.terrainZones.find((z) => z.kind === 'mud')!;
+  assert.ok(mudZone.radius >= 135);
+  mudSim.guideX = mudZone.x;
+  mudSim.guideY = mudZone.y;
+  const mudSquirrel = mudSim.spawnPredator('squirrel', mudZone.x, mudZone.y);
+  mudSim.step(1 / 60, neutralInput({ right: true }));
+  assert.equal(mudSim.inMud, true);
+  assert.ok(Math.hypot(mudSquirrel.vx, mudSquirrel.vy) < 190);
+
+  const mudMoveStart = mudSim.guideX;
+  for (let i = 0; i < 15; i++) {
+    mudSim.step(1 / 60, neutralInput({ right: true }));
+  }
+  const mudDelta = mudSim.guideX - mudMoveStart;
+  assert.ok(windDelta > mudDelta * 1.8);
+});
+
+test('golden nut grants full-herd invulnerability against predator attacks', () => {
+  const sim = new GameSimulation();
+  sim.startRun('normal');
+  const c = sim.getSwarmCentroid();
+  sim.goldenNuts.push({ id: 999, x: c.x, y: c.y, bobPhase: 0, active: true });
+  sim.step(1 / 60, neutralInput());
+
+  assert.ok(sim.goldenInvulnTimer > 4.0);
+  const boar = sim.spawnPredator('boar', c.x, c.y);
+  boar.state = 'attack';
+  boar.stateTimer = 0.4;
+  sim.step(1 / 60, neutralInput());
+
+  assert.equal(sim.eatenAcorns, 0);
+  assert.equal(sim.getAliveAcorns().length, INITIAL_ACORN_COUNT);
+});
+
+test('single pitfall catches both boss and careless acorns, and rock crashes stun boss', () => {
+  const sim = new GameSimulation();
+  sim.startRun('normal');
+  const pitfalls = sim.terrainZones.filter((z) => z.kind === 'pitfall');
+  assert.equal(pitfalls.length, 1);
+
+  const rock = sim.obstacles[0];
+  const boss = sim.spawnPredator('boss', rock.x - rock.radius - 45, rock.y);
+  boss.bossPattern = 'charge';
+  boss.state = 'attack';
+  boss.stateTimer = 0.5;
+  boss.dirX = 1;
+  boss.dirY = 0;
+  boss.vx = 660;
+  boss.vy = 0;
+
+  for (let i = 0; i < 10; i++) {
+    sim.step(1 / 60, neutralInput());
+    if ((boss.state as string) === 'stunned') break;
+  }
+  assert.equal(boss.state as string, 'stunned');
+  assert.equal(sim.bossStuns, 1);
+
+  const pit = pitfalls[0];
+
+  // 1. Unlimited acorns fall in WITHOUT closing the trap (cooldownTimer remains 0)
+  for (let i = 0; i < 10; i++) {
+    sim.acorns[i].x = pit.x;
+    sim.acorns[i].y = pit.y;
+  }
+  sim.step(1 / 60, neutralInput());
+  assert.equal(sim.getAliveAcorns().length, INITIAL_ACORN_COUNT - 10);
+  assert.equal(pit.cooldownTimer, 0);
+
+  // Additional acorns continue falling in immediately
+  for (let i = 10; i < 15; i++) {
+    sim.acorns[i].x = pit.x;
+    sim.acorns[i].y = pit.y;
+  }
+  sim.step(1 / 60, neutralInput());
+  assert.equal(sim.getAliveAcorns().length, INITIAL_ACORN_COUNT - 15);
+  assert.equal(pit.cooldownTimer, 0);
+
+  // 2. Non-boss ground predator falling in eliminates it AND closes the trap (cooldown > 14)
+  const huntingFox = sim.spawnPredator('fox', pit.x, pit.y);
+  const flyingCrow = sim.spawnPredator('crow', pit.x, pit.y);
+  sim.step(1 / 60, neutralInput());
+  assert.equal(sim.predators.includes(huntingFox), false);
+  assert.equal(sim.predators.includes(flyingCrow), true);
+  assert.ok(pit.cooldownTimer > 14);
+
+  // While closed, acorns crossing the closed trap do NOT fall in
+  sim.acorns[15].x = pit.x;
+  sim.acorns[15].y = pit.y;
+  sim.step(1 / 60, neutralInput());
+  assert.equal(sim.getAliveAcorns().length, INITIAL_ACORN_COUNT - 15);
+
+  // 3. When reopened, Boss falling in stuns Boss, spawns stray, and closes the trap
+  pit.cooldownTimer = 0;
+  const straysBefore = sim.strays.length;
+  boss.state = 'hunt';
+  boss.stateTimer = 2.0;
+  boss.x = pit.x;
+  boss.y = pit.y;
+  sim.step(1 / 60, neutralInput());
+
+  assert.equal(boss.state as string, 'stunned');
+  assert.equal(sim.bossStuns, 2);
+  assert.ok(pit.cooldownTimer > 14);
+  assert.ok(sim.strays.length > straysBefore);
+});
+
+test('endless mode disables sanctuary gate, scales waves indefinitely, and records bestEndlessTime', () => {
+  const sim = new GameSimulation();
+  sim.startRun('endless');
+  sim.elapsedTime = EXTRACTION_START_TIME + 5;
+  sim.step(0.05, neutralInput());
+
+  assert.equal(sim.gate.active, false);
+  assert.ok(sim.wave >= 4);
+  assert.equal(sim.bossSpawned, true);
+
+  for (const a of sim.acorns) {
+    a.alive = false;
+  }
+  sim.step(0.05, neutralInput());
+  for (let i = 0; i < 15; i++) {
+    sim.step(0.05, neutralInput());
+  }
+  assert.equal(sim.phase, 'gameover');
+  assert.equal(sim.outcome, 'defeat');
+  assert.ok(sim.bestEndlessTime >= 65);
+});
+
+
 

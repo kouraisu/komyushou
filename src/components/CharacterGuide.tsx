@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 
-type GuideTab = 'allies' | 'enemies';
+type GuideTab = 'allies' | 'enemies' | 'gimmicks';
 
 interface GuideEntry {
   id: string;
@@ -81,8 +81,39 @@ const ENEMY_ENTRIES: GuideEntry[] = [
     id: 'boss',
     name: '森のヌシ',
     role: '40秒出現 · ボス',
-    description: '連続突進・踏みつけ・足元への危険地帯を操る。よけ続けろ！',
+    description: '連続突進・踏みつけ・危険地帯を操る。突進を岩や落とし穴に誘導すると大ひるみ！',
     accentColor: '#fda4af',
+  },
+];
+
+const GIMMICK_ENTRIES: GuideEntry[] = [
+  {
+    id: 'wind',
+    name: '風ゾーン',
+    role: 'ランダムに1つ · 期間限定',
+    description: '一定時間だけランダムに出現。入ると群れが加速し、消えた後も確率で再び現れる。',
+    accentColor: '#7dd3fc',
+  },
+  {
+    id: 'mud',
+    name: '泥沼',
+    role: '広いぬかるみ · 足止め',
+    description: '大きな泥の沼。上を通るとどんぐりも地上を走る天敵も移動速度が落ちる。',
+    accentColor: '#d6b48c',
+  },
+  {
+    id: 'pitfall',
+    name: '落とし穴',
+    role: 'マップに1つ · 敵で閉鎖',
+    description: 'どんぐりは何匹でも落ち、敵が落ちた時だけ15秒間閉じる。ボス以外の地上天敵は一撃！',
+    accentColor: '#fde68a',
+  },
+  {
+    id: 'golden',
+    name: '黄金の木の実',
+    role: '超低確率 · 全員無敵',
+    description: 'ごくまれに森へ現れる希少な木の実。拾うと4.5秒間すべてのどんぐりが無敵に。',
+    accentColor: '#fde047',
   },
 ];
 
@@ -116,8 +147,27 @@ function renderPortrait(id: string): React.ReactNode {
           <path d="M20 5 L21.5 10" stroke="#451a03" strokeWidth="2.4" strokeLinecap="round" />
           <ellipse cx="20" cy="23" rx="9" ry="10" fill="#f472b6" stroke="#1c1208" strokeWidth="2" />
           <path d="M9.5 15.5 C9.5 10 30.5 10 30.5 15.5 C30.5 18 26 18.5 20 18.5 C14 18.5 9.5 18 9.5 15.5 Z" fill="#8b6f5c" stroke="#1c1208" strokeWidth="2" />
-          <circle cx="16.5" cy="22.5" r="1.7" fill="none" stroke="#1c1008" strokeWidth="1.2" />
-          <circle cx="23.5" cy="22.5" r="1.7" fill="none" stroke="#1c1008" strokeWidth="1.2" />
+          <path d="M13.5 19.6 L17.2 18.6 M26.5 19.6 L22.8 18.6" stroke="#1c1008" strokeWidth="1.2" strokeLinecap="round" />
+          <g transform="translate(16.2, 22.8)">
+            <path
+              d="M0,0 L0.11,0.11 L0,0.33 L-0.34,0.34 L-0.65,0 L-0.57,-0.57 L0,-0.98 L0.80,-0.80 L1.30,0 L1.03,1.03 L0,1.63 L-1.26,1.26 L-1.95,0 L-1.49,-1.49 L0,-2.28 L1.72,-1.72 L2.55,0"
+              fill="none"
+              stroke="#1c1008"
+              strokeWidth="1.15"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </g>
+          <g transform="translate(23.8, 22.8)">
+            <path
+              d="M0,0 L0.11,0.11 L0,0.33 L-0.34,0.34 L-0.65,0 L-0.57,-0.57 L0,-0.98 L0.80,-0.80 L1.30,0 L1.03,1.03 L0,1.63 L-1.26,1.26 L-1.95,0 L-1.49,-1.49 L0,-2.28 L1.72,-1.72 L2.55,0"
+              fill="none"
+              stroke="#1c1008"
+              strokeWidth="1.15"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </g>
           <ellipse cx="20" cy="28" rx="3" ry="2" fill="#ef4444" stroke="#1c1008" strokeWidth="1" />
         </svg>
       );
@@ -187,6 +237,42 @@ function renderPortrait(id: string): React.ReactNode {
           <circle cx="23" cy="18.5" r="1.5" fill="#1a0e07" />
         </svg>
       );
+    case 'wind':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <circle cx="20" cy="20" r="14" fill="rgba(56,189,248,0.18)" />
+          <path d="M10 17 A10 10 0 0 1 28 13" fill="none" stroke="#7dd3fc" strokeWidth="2.5" strokeLinecap="round" />
+          <path d="M29 22 A10 10 0 0 1 11 26" fill="none" stroke="#6ee7b7" strokeWidth="2.5" strokeLinecap="round" />
+          <path d="M15 20 A5 5 0 0 1 25 20" fill="none" stroke="#bae6fd" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'mud':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <ellipse cx="20" cy="21" rx="14" ry="10.5" fill="#442b16" stroke="#28180c" strokeWidth="2" />
+          <ellipse cx="17" cy="22" rx="8" ry="5" fill="#2e1c0e" />
+          <circle cx="25" cy="18" r="2.2" fill="#a1764c" opacity="0.65" />
+          <circle cx="14" cy="23" r="1.6" fill="#a1764c" opacity="0.55" />
+        </svg>
+      );
+    case 'pitfall':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <circle cx="20" cy="20" r="12.5" fill="#140c07" stroke="#fbbf24" strokeWidth="2" strokeDasharray="4 3" />
+          <line x1="11" y1="16" x2="29" y2="24" stroke="#925e2e" strokeWidth="2.2" strokeLinecap="round" />
+          <line x1="13" y1="27" x2="27" y2="13" stroke="#925e2e" strokeWidth="2.2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'golden':
+      return (
+        <svg viewBox="0 0 40 40" className="w-9 h-9 shrink-0" aria-hidden="true">
+          <circle cx="20" cy="21" r="14" fill="rgba(250,204,21,0.22)" />
+          <path d="M20 6 L21.5 11" stroke="#78350f" strokeWidth="2.4" strokeLinecap="round" />
+          <ellipse cx="20" cy="24" rx="8.5" ry="9.5" fill="#facc15" stroke="#451a03" strokeWidth="2" />
+          <ellipse cx="17" cy="22" rx="2.2" ry="4" fill="#fef9c3" />
+          <path d="M10 17 C10 11.5 30 11.5 30 17 C30 19.2 25.5 19.6 20 19.6 C14.5 19.6 10 19.2 10 17 Z" fill="#b45309" stroke="#451a03" strokeWidth="2" />
+        </svg>
+      );
     case 'boss':
     default:
       return (
@@ -207,16 +293,21 @@ function renderPortrait(id: string): React.ReactNode {
 
 export const CharacterGuide: React.FC = () => {
   const [tab, setTab] = useState<GuideTab>('enemies');
-  const entries = tab === 'allies' ? ALLY_ENTRIES : ENEMY_ENTRIES;
+  const entries =
+    tab === 'allies'
+      ? ALLY_ENTRIES
+      : tab === 'gimmicks'
+      ? GIMMICK_ENTRIES
+      : ENEMY_ENTRIES;
 
   return (
     <section
-      aria-label="キャラクター・天敵図鑑"
+      aria-label="キャラクター・ギミック図鑑"
       className="wood-plaque rounded-xl p-4 sm:p-5 w-full max-w-md pointer-events-auto flex flex-col gap-3"
     >
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-display text-sm sm:text-base font-black text-[#fef3c7] whitespace-nowrap">
-          森のなかま・天敵図鑑
+          森の図鑑
         </h2>
         <div
           role="tablist"
@@ -228,7 +319,7 @@ export const CharacterGuide: React.FC = () => {
             role="tab"
             aria-selected={tab === 'enemies'}
             onClick={() => setTab('enemies')}
-            className={`px-3 py-1 text-xs font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`px-2.5 py-1 text-[11px] sm:text-xs font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               tab === 'enemies'
                 ? 'bg-[#e11d48] text-white'
                 : 'text-[#d6cba8] hover:text-[#fef3c7]'
@@ -241,13 +332,26 @@ export const CharacterGuide: React.FC = () => {
             role="tab"
             aria-selected={tab === 'allies'}
             onClick={() => setTab('allies')}
-            className={`px-3 py-1 text-xs font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`px-2.5 py-1 text-[11px] sm:text-xs font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               tab === 'allies'
                 ? 'bg-[#d97706] text-[#1c1208]'
                 : 'text-[#d6cba8] hover:text-[#fef3c7]'
             }`}
           >
             なかま (4)
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'gimmicks'}
+            onClick={() => setTab('gimmicks')}
+            className={`px-2.5 py-1 text-[11px] sm:text-xs font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              tab === 'gimmicks'
+                ? 'bg-[#059669] text-white'
+                : 'text-[#d6cba8] hover:text-[#fef3c7]'
+            }`}
+          >
+            ギミック (4)
           </button>
         </div>
       </div>

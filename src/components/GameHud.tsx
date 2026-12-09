@@ -36,7 +36,10 @@ export const GameHud: React.FC<GameHudProps> = ({
   onTriggerShockwave,
   onToggleHuddle,
 }) => {
-  const initialSeconds = hud.extractionActive
+  const isEndless = hud.difficulty === 'endless';
+  const initialSeconds = isEndless
+    ? Math.floor(hud.elapsedTime)
+    : hud.extractionActive
     ? Math.ceil(hud.extractionTimeLeft)
     : Math.max(0, Math.ceil(EXTRACTION_START_TIME - hud.elapsedTime));
 
@@ -91,18 +94,24 @@ export const GameHud: React.FC<GameHudProps> = ({
           )}
         </div>
 
-        {/* Top-Center: Wave & Timer */}
-        <div className="wood-plaque rounded-lg px-2.5 py-1.5 sm:px-5 sm:py-2 flex flex-col items-center sm:min-w-[170px] shrink-0">
+        {/* Top-Center: Wave, Timer & Active Forest Effects */}
+        <div className="wood-plaque rounded-lg px-2.5 py-1.5 sm:px-5 sm:py-2 flex flex-col items-center sm:min-w-[180px] shrink-0">
           <div
             className={`text-[10px] sm:text-xs font-bold whitespace-nowrap ${
               hud.extractionActive
                 ? 'text-[#6ee7b7]'
                 : hud.bossActive
                 ? 'text-[#fda4af]'
+                : isEndless
+                ? 'text-[#34d399]'
                 : 'text-[#fbbf24]'
             }`}
           >
-            {hud.extractionActive
+            {isEndless
+              ? hud.bossActive
+                ? 'エンドレス · 森のヌシ出現中'
+                : `エンドレス · 第${hud.wave}波`
+              : hud.extractionActive
               ? '脱出の巣穴 開放中'
               : hud.bossActive
               ? 'ボス戦 · 攻撃をよけ続けろ'
@@ -110,7 +119,7 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
           <div className="flex items-baseline gap-1 sm:gap-1.5 mt-0.5">
             <span className="text-[10px] sm:text-[11px] text-[#d6cba8] whitespace-nowrap">
-              {hud.extractionActive ? '閉鎖まで' : '巣穴まで'}
+              {isEndless ? '生存記録' : hud.extractionActive ? '閉鎖まで' : '巣穴まで'}
             </span>
             <span
               ref={timerTextRef}
@@ -119,6 +128,29 @@ export const GameHud: React.FC<GameHudProps> = ({
               {initialSeconds}秒
             </span>
           </div>
+          {(hud.goldenInvulnLeft > 0 ||
+            hud.windBoostLeft > 0 ||
+            hud.inMud ||
+            hud.bossStuns > 0) && (
+            <div className="mt-1 flex flex-wrap items-center justify-center gap-x-2 text-[10px] font-bold whitespace-nowrap">
+              {hud.goldenInvulnLeft > 0 && (
+                <span className="font-mono-num text-[#fde047]">
+                  黄金無敵 {Math.ceil(hud.goldenInvulnLeft)}秒
+                </span>
+              )}
+              {hud.windBoostLeft > 0 && (
+                <span className="font-mono-num text-[#7dd3fc]">
+                  追い風 {Math.ceil(hud.windBoostLeft)}秒
+                </span>
+              )}
+              {hud.inMud && <span className="text-[#d6b48c]">泥沼減速</span>}
+              {hud.bossStuns > 0 && (
+                <span className="font-mono-num text-[#6ee7b7]">
+                  ギミック撃退 {hud.bossStuns}回
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Top-Right: Compact Utility Icon Buttons */}

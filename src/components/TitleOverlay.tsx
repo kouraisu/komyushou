@@ -5,6 +5,7 @@ import { CharacterGuide } from './CharacterGuide';
 interface TitleOverlayProps {
   difficulty: DifficultyMode;
   bestScore: number;
+  bestEndlessTime: number;
   onSelectDifficulty: (mode: DifficultyMode) => void;
   onStart: () => void;
 }
@@ -12,6 +13,7 @@ interface TitleOverlayProps {
 export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   difficulty,
   bestScore,
+  bestEndlessTime,
   onSelectDifficulty,
   onStart,
 }) => {
@@ -74,17 +76,17 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           </div>
 
           <p className="text-sm sm:text-base text-[#e7e0cc] leading-relaxed max-w-lg">
-            50匹のどんぐりをひとつの群れで操り、リス・イノシシ・カラス・クマに加え、逃げ先を読む先読みキツネやボス「森のヌシ」から1匹でも多く逃げ切れ。天使・ぴんく・侍などレアどんぐりも力を貸してくれるぞ。
+            50匹のどんぐりをひとつの群れで操り、先読みキツネやボス「森のヌシ」から逃げ切れ！森の「風ゾーン」「泥沼」「落とし穴」や無敵になる「黄金の木の実」を活かし、巣穴脱出やエンドレス記録に挑もう。
           </p>
 
           {/* Difficulty Selection */}
           <div className="flex flex-col gap-2">
-            <span className="text-xs font-bold tracking-wider text-[#d6cba8]">難易度</span>
+            <span className="text-xs font-bold tracking-wider text-[#d6cba8]">モード・難易度</span>
             <div className="inline-flex p-1 rounded-lg bg-[#1d1711]/90 border border-[#6e5536]">
               <button
                 type="button"
                 onClick={() => onSelectDifficulty('normal')}
-                className={`px-4 py-2 text-sm font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   difficulty === 'normal'
                     ? 'bg-[#d97706] text-[#1c1208]'
                     : 'text-[#d6cba8] hover:text-[#fef3c7]'
@@ -95,7 +97,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectDifficulty('hard')}
-                className={`px-4 py-2 text-sm font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   difficulty === 'hard'
                     ? 'bg-[#e11d48] text-white'
                     : 'text-[#d6cba8] hover:text-[#fef3c7]'
@@ -103,11 +105,22 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               >
                 ハード（猛追）
               </button>
+              <button
+                type="button"
+                onClick={() => onSelectDifficulty('endless')}
+                className={`px-3 sm:px-4 py-2 text-xs sm:text-sm font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  difficulty === 'endless'
+                    ? 'bg-[#059669] text-white'
+                    : 'text-[#d6cba8] hover:text-[#fef3c7]'
+                }`}
+              >
+                エンドレス
+              </button>
             </div>
           </div>
 
           {/* Primary Action & Best Score */}
-          <div className="flex flex-wrap items-center gap-5 pt-1">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1">
             <button
               type="button"
               data-start="true"
@@ -117,13 +130,26 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               ゲームスタート
             </button>
 
-            {bestScore > 0 && (
-              <div className="text-sm text-[#d6cba8]">
-                <span>自己ベスト</span>
-                <span className="mx-2 text-[#8c6d46]">·</span>
-                <span className="font-mono-num font-bold text-[#fef3c7] text-base">
-                  {bestScore}
-                </span>
+            {(bestScore > 0 || bestEndlessTime > 0) && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-[#d6cba8]">
+                {bestScore > 0 && (
+                  <div>
+                    <span>自己ベスト</span>
+                    <span className="mx-1.5 text-[#8c6d46]">·</span>
+                    <span className="font-mono-num font-bold text-[#fef3c7] text-base">
+                      {bestScore}
+                    </span>
+                  </div>
+                )}
+                {bestEndlessTime > 0 && (
+                  <div>
+                    <span>エンドレス最高</span>
+                    <span className="mx-1.5 text-[#8c6d46]">·</span>
+                    <span className="font-mono-num font-bold text-[#6ee7b7] text-base">
+                      {bestEndlessTime}秒
+                    </span>
+                  </div>
+                )}
               </div>
             )}
           </div>

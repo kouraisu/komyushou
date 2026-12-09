@@ -20,6 +20,7 @@ export const StatusModal: React.FC<StatusModalProps> = ({
 
   const isPaused = hud.phase === 'paused';
   const isVictory = hud.phase === 'gameover' && hud.outcome === 'victory';
+  const isEndless = hud.difficulty === 'endless';
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center p-6 bg-[#0d140d]/65">
@@ -71,18 +72,20 @@ export const StatusModal: React.FC<StatusModalProps> = ({
                 <h2
                   id="modal-heading"
                   className={`font-display text-3xl font-black ${
-                    isVictory ? 'text-[#6ee7b7]' : 'text-[#fda4af]'
+                    isVictory ? 'text-[#6ee7b7]' : isEndless ? 'text-[#fbbf24]' : 'text-[#fda4af]'
                   }`}
                 >
-                  {isVictory ? '脱出成功！' : '全滅… どんぐり完食！'}
+                  {isVictory ? '脱出成功！' : isEndless ? 'エンドレス終了！' : '全滅… どんぐり完食！'}
                 </h2>
                 <p className="text-sm text-[#d6cba8] mt-1">
                   {isVictory
                     ? '捕食者の追撃を振り切り、森の巣穴へ逃げ切りました。'
+                    : isEndless
+                    ? `森の中で ${Math.floor(hud.elapsedTime)}秒 生き延びました！`
                     : '森の動物たちにすべてのどんぐりが食べられてしまいました。'}
                 </p>
               </div>
-              {isVictory && (
+              {(isVictory || isEndless) && (
                 <div className="flex flex-col items-center justify-center w-14 h-14 rounded-lg bg-[#064e3b] border border-[#34d399] shrink-0">
                   <span className="text-[10px] font-bold text-[#a7f3d0]">RANK</span>
                   <span className="font-display text-2xl font-black text-[#fef3c7] leading-none">
@@ -95,16 +98,16 @@ export const StatusModal: React.FC<StatusModalProps> = ({
             <div className="grid grid-cols-3 gap-3">
               <div className="rounded-lg bg-[#15110d] border border-[#5e4931] p-3">
                 <div className="text-[11px] text-[#b5a888]">
-                  {isVictory ? '脱出どんぐり' : '到達ウェーブ'}
+                  {isVictory ? '脱出どんぐり' : isEndless ? '最高記録' : '到達ウェーブ'}
                 </div>
                 <div className="font-mono-num text-xl font-bold text-[#fef3c7] mt-1">
-                  {isVictory ? `${hud.rescuedAcorns}匹` : `第${hud.wave}波`}
+                  {isVictory ? `${hud.rescuedAcorns}匹` : isEndless ? `${hud.bestEndlessTime}秒` : `第${hud.wave}波`}
                 </div>
               </div>
               <div className="rounded-lg bg-[#15110d] border border-[#5e4931] p-3">
                 <div className="text-[11px] text-[#b5a888]">生存時間</div>
                 <div className="font-mono-num text-xl font-bold text-[#fef3c7] mt-1">
-                  {Math.round(hud.elapsedTime)}秒
+                  {Math.floor(hud.elapsedTime)}秒
                 </div>
               </div>
               <div className="rounded-lg bg-[#15110d] border border-[#5e4931] p-3">
@@ -115,8 +118,11 @@ export const StatusModal: React.FC<StatusModalProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center justify-between text-xs text-[#d6cba8]">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#d6cba8]">
               <span>捕食された数: <strong className="font-mono-num text-[#fda4af]">{hud.eatenAcorns}匹</strong></span>
+              {hud.bossStuns > 0 && (
+                <span>ギミック撃退: <strong className="font-mono-num text-[#6ee7b7]">{hud.bossStuns}回</strong></span>
+              )}
               <span>自己ベスト: <strong className="font-mono-num text-[#fef3c7]">{hud.bestScore}</strong></span>
             </div>
 
