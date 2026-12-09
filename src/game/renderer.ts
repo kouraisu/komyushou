@@ -222,9 +222,11 @@ export function renderSimulation(
 
   // Alive Acorns (sorted gently by Y for depth)
   const goldenInvuln = sim.goldenInvulnTimer > 0;
+  const dawnActive = sim.dawnSunProgress > 0;
+  const dawnHopAmp = sim.dawnCelebrationTimer > 0 ? 8.5 : dawnActive ? 4 : 0;
   const aliveAcorns = sim.getAliveAcorns().sort((a, b) => a.y - b.y);
   for (let i = 0; i < aliveAcorns.length; i++) {
-    drawAcorn(ctx, aliveAcorns[i], sim.dashTimer > 0, goldenInvuln);
+    drawAcorn(ctx, aliveAcorns[i], sim.dashTimer > 0, goldenInvuln || dawnActive, dawnHopAmp, nowSec);
   }
 
   // Ground predators (non-flying)
@@ -276,6 +278,11 @@ export function renderSimulation(
 
   ctx.restore();
 
+  // Dawn sunrise sunbeams & warm morning glow for special time-out survival victory
+  if (sim.dawnSunProgress > 0) {
+    drawDawnVictoryAtmosphere(ctx, viewportW, viewportH, sim.dawnSunProgress, nowSec);
+  }
+
   // Off-screen Sanctuary Gate directional indicator in screen space
   if (sim.phase === 'playing' && sim.gate.active) {
     const screenX = sim.gate.x - camLeft;
@@ -284,6 +291,52 @@ export function renderSimulation(
       drawOffscreenGateIndicator(ctx, viewportW, viewportH, screenX, screenY, nowSec);
     }
   }
+}
+
+function drawDawnVictoryAtmosphere(
+  ctx: CanvasRenderingContext2D,
+  viewportW: number,
+  viewportH: number,
+  progress: number,
+  nowSec: number
+): void {
+  const ease = Math.min(1, progress * (2 - progress));
+  ctx.save();
+
+  // Warm morning sky bloom from upper-left canopy
+  const sunX = viewportW * 0.16;
+  const sunY = viewportH * 0.08;
+  const bloom = ctx.createRadialGradient(sunX, sunY, 16, sunX, sunY, Math.max(viewportW, viewportH) * 0.95);
+  bloom.addColorStop(0, `rgba(254, 249, 195, ${0.42 * ease})`);
+  bloom.addColorStop(0.35, `rgba(253, 224, 71, ${0.22 * ease})`);
+  bloom.addColorStop(0.75, `rgba(251, 146, 60, ${0.1 * ease})`);
+  bloom.addColorStop(1, 'rgba(251, 191, 36, 0)');
+  ctx.fillStyle = bloom;
+  ctx.fillRect(0, 0, viewportW, viewportH);
+
+  // Diagonal shimmering forest sunbeams
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 5; i++) {
+    const pulse = 0.72 + 0.28 * Math.sin(nowSec * 1.8 + i * 1.3);
+    const startX = viewportW * (0.04 + i * 0.19);
+    const beamTopW = 36 + i * 8;
+    const beamBotW = 140 + i * 24;
+    const shiftX = viewportH * 0.42;
+    const grad = ctx.createLinearGradient(startX, 0, startX + shiftX, viewportH);
+    grad.addColorStop(0, `rgba(254, 240, 138, ${0.18 * ease * pulse})`);
+    grad.addColorStop(0.65, `rgba(253, 224, 71, ${0.07 * ease * pulse})`);
+    grad.addColorStop(1, 'rgba(253, 224, 71, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(startX, 0);
+    ctx.lineTo(startX + beamTopW, 0);
+    ctx.lineTo(startX + shiftX + beamBotW, viewportH);
+    ctx.lineTo(startX + shiftX, viewportH);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.restore();
 }
 
 function drawArenaBorder(ctx: CanvasRenderingContext2D): void {
@@ -817,9 +870,14 @@ function drawAcorn(
   ctx: CanvasRenderingContext2D,
   acorn: Acorn,
   isDashing: boolean,
-  goldenInvuln: boolean
+  goldenInvuln: boolean,
+  dawnHopAmp: number,
+  nowSec: number
 ): void {
-  const hop = Math.abs(Math.sin(acorn.gaitPhase)) * 3.5;
+  const gaitHop = Math.abs(Math.sin(acorn.gaitPhase)) * 3.5;
+  const dawnHop =
+    dawnHopAmp > 0 ? Math.abs(Math.sin(nowSec * 10 + acorn.seed * Math.PI * 2)) * dawnHopAmp : 0;
+  const hop = Math.max(gaitHop, dawnHop);
   ctx.save();
   ctx.translate(acorn.x, acorn.y);
 

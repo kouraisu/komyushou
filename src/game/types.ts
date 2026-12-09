@@ -1,5 +1,6 @@
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 export type GameOutcome = 'none' | 'victory' | 'defeat';
+export type VictoryReason = 'none' | 'burrow' | 'dawn';
 export type DifficultyMode = 'normal' | 'hard' | 'endless';
 
 export interface Vec2 {
@@ -161,9 +162,12 @@ export interface InputState {
 export interface HudSnapshot {
   phase: GamePhase;
   outcome: GameOutcome;
+  victoryReason: VictoryReason;
+  dawnCelebration: boolean;
   difficulty: DifficultyMode;
   aliveAcorns: number;
   rescuedAcorns: number;
+  forestSurvivors: number;
   initialAcorns: number;
   eatenAcorns: number;
   elapsedTime: number;

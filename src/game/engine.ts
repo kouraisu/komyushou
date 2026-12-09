@@ -25,6 +25,7 @@ import {
   StrayAcorn,
   TerrainZone,
   Vec2,
+  VictoryReason,
 } from './types';
 
 export function getInitialAcornVariant(slotIndex: number): AcornVariant {
@@ -42,6 +43,7 @@ export interface SimCallbacks {
   onRescue?: () => void;
   onGateOpen?: () => void;
   onVictory?: () => void;
+  onDawnVictory?: () => void;
   onDefeat?: () => void;
 }
 
@@ -102,11 +104,12 @@ export function computeScoreAndRank(
   elapsedTime: number,
   outcome: GameOutcome,
   difficulty: DifficultyMode,
-  bossStuns = 0
+  bossStuns = 0,
+  victoryReason: VictoryReason = 'burrow'
 ): { score: number; rank: 'S' | 'A' | 'B' | 'C' } {
   const saved = outcome === 'victory' ? rescuedAcorns + aliveAcorns : aliveAcorns + rescuedAcorns;
   const mult = difficulty === 'hard' ? 1.35 : difficulty === 'endless' ? 1.2 : 1;
-  const outcomeBonus = outcome === 'victory' ? 1500 : 0;
+  const outcomeBonus = outcome === 'victory' ? (victoryReason === 'dawn' ? 2000 : 1500) : 0;
   const gimmickBonus = bossStuns * 350;
   const score = Math.round((saved * 120 + Math.floor(elapsedTime) * 15 + outcomeBonus + gimmickBonus) * mult);
   let rank: 'S' | 'A' | 'B' | 'C' = 'C';
@@ -174,6 +177,7 @@ export function createArenaTerrainZones(obstacles: Obstacle[] = createArenaObsta
 export class GameSimulation {
   public phase: GamePhase = 'title';
   public outcome: GameOutcome = 'none';
+  public victoryReason: VictoryReason = 'none';
   public difficulty: DifficultyMode = 'normal';
 
   public obstacles: Obstacle[] = createArenaObstacles();
@@ -227,8 +231,11 @@ export class GameSimulation {
   public hitstopTimer = 0;
   public trauma = 0;
   public defeatBeatTimer = 0;
+  public dawnCelebrationTimer = 0;
+  public dawnSunProgress = 0;
 
   public rescuedAcorns = 0;
+  public forestSurvivors = 0;
   public eatenAcorns = 0;
   public bestScore = 0;
   public bestEndlessTime = 0;
@@ -282,6 +289,7 @@ export class GameSimulation {
     this.phase = targetPhase;
     this.difficulty = difficulty;
     this.outcome = 'none';
+    this.victoryReason = 'none';
     this.obstacles = createArenaObstacles();
     this.terrainZones = createArenaTerrainZones(this.obstacles);
     this.acorns = [];
@@ -314,7 +322,10 @@ export class GameSimulation {
     this.hitstopTimer = 0;
     this.trauma = 0;
     this.defeatBeatTimer = 0;
+    this.dawnCelebrationTimer = 0;
+    this.dawnSunProgress = 0;
     this.rescuedAcorns = 0;
+    this.forestSurvivors = 0;
     this.eatenAcorns = 0;
     this.spawnTimer = targetPhase === 'playing' ? 1.6 : 999;
     this.straySpawnTimer = 5.5;
@@ -533,6 +544,48 @@ export class GameSimulation {
       this.defeatBeatTimer -= dt;
       if (this.defeatBeatTimer <= 0) {
         this.finishRun('defeat');
+      }
+      return;
+    }
+
+    if (this.dawnCelebrationTimer > 0) {
+      this.dawnCelebrationTimer = Math.max(0, this.dawnCelebrationTimer - dt);
+      this.dawnSunProgress = Math.min(1, 1 - this.dawnCelebrationTimer / 1.85);
+      const centroid = this.getSwarmCentroid();
+      this.cameraX += (centroid.x - this.cameraX) * Math.min(1, dt * 4);
+      this.cameraY += (centroid.y - this.cameraY) * Math.min(1, dt * 4);
+
+      // Startled predators flee rapidly toward forest edges
+      for (let i = 0; i < this.predators.length; i++) {
+        const p = this.predators[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.facing = Math.atan2(p.vy, p.vx);
+        p.gaitPhase += dt * 16;
+      }
+
+      // Surviving acorns celebrate with golden dawn sparkles
+      if (Math.random() < dt * 22) {
+        const aliveList = this.getAliveAcorns();
+        if (aliveList.length > 0) {
+          const pick = aliveList[Math.floor(Math.random() * aliveList.length)];
+          this.spawnParticle(
+            pick.x + (Math.random() - 0.5) * 18,
+            pick.y - 8,
+            (Math.random() - 0.5) * 65,
+            -60 - Math.random() * 90,
+            4.5,
+            0.55,
+            Math.random() > 0.4 ? '#fde047' : '#fef9c3',
+            'spark'
+          );
+        }
+      }
+
+      if (this.dawnCelebrationTimer <= 0) {
+        const aliveCount = this.getAliveAcorns().length;
+        this.rescuedAcorns += aliveCount;
+        this.finishRun('victory', 'dawn');
       }
       return;
     }
@@ -2033,7 +2086,7 @@ export class GameSimulation {
 
       if (aliveCount === 0) {
         if (this.rescuedAcorns > 0) {
-          this.finishRun('victory');
+          this.finishRun('victory', 'burrow');
         } else {
           this.defeatBeatTimer = 0.45;
         }
@@ -2041,10 +2094,10 @@ export class GameSimulation {
       }
 
       if (this.extractionTimeLeft <= 0) {
-        if (this.rescuedAcorns > 0 || aliveCount > 0) {
-          // Any remaining acorns near the end still count if rescued > 0, or victory if any survived!
-          this.rescuedAcorns += aliveCount;
-          this.finishRun('victory');
+        if (aliveCount > 0) {
+          this.startDawnVictoryCutscene(aliveCount);
+        } else if (this.rescuedAcorns > 0) {
+          this.finishRun('victory', 'burrow');
         } else {
           this.defeatBeatTimer = 0.45;
         }
@@ -2054,9 +2107,75 @@ export class GameSimulation {
     }
   }
 
-  public finishRun(outcome: GameOutcome): void {
+  private startDawnVictoryCutscene(aliveCount: number): void {
+    this.gate.active = false;
+    this.hazardZones = [];
+    this.victoryReason = 'dawn';
+    this.forestSurvivors = aliveCount;
+    this.dawnCelebrationTimer = 1.85;
+    this.dawnSunProgress = 0.05;
+
+    const centroid = this.getSwarmCentroid();
+    for (let i = 0; i < this.acorns.length; i++) {
+      const a = this.acorns[i];
+      if (!a.alive || a.rescued) continue;
+      a.invulnTimer = 3.0;
+      a.scaleX = 0.82;
+      a.scaleY = 1.32;
+    }
+
+    let retreatLabels = 0;
+    for (let i = 0; i < this.predators.length; i++) {
+      const p = this.predators[i];
+      p.hasToken = false;
+      p.state = 'stunned';
+      p.stateTimer = 3.0;
+      const dx = p.x - centroid.x;
+      const dy = p.y - centroid.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const fleeSpeed = p.kind === 'boss' ? 420 : 520;
+      p.vx = (dx / dist) * fleeSpeed;
+      p.vy = (dy / dist) * fleeSpeed;
+      if (retreatLabels < 3) {
+        this.spawnFloatingText(
+          p.x,
+          p.y - p.radius - 14,
+          p.kind === 'boss' ? 'ま、まぶしい…！' : '朝だ！撤収！',
+          '#fde047'
+        );
+        retreatLabels++;
+      }
+    }
+
+    for (let k = 0; k < 28; k++) {
+      const ang = (k / 28) * Math.PI * 2;
+      const spd = 90 + Math.random() * 220;
+      this.spawnParticle(
+        centroid.x,
+        centroid.y,
+        Math.cos(ang) * spd,
+        Math.sin(ang) * spd - 35,
+        5.5,
+        0.75,
+        k % 2 === 0 ? '#fde047' : '#fef08a',
+        'spark'
+      );
+    }
+
+    this.spawnFloatingText(centroid.x, centroid.y - 54, '夜明け到来！天敵たちが逃げ出した！', '#fde047');
+    this.callbacks.onDawnVictory?.();
+  }
+
+  public finishRun(
+    outcome: GameOutcome,
+    victoryReason: VictoryReason = outcome === 'victory' ? 'burrow' : 'none'
+  ): void {
     this.phase = 'gameover';
     this.outcome = outcome;
+    this.victoryReason = outcome === 'victory' ? victoryReason : 'none';
+    if (this.victoryReason === 'dawn') {
+      this.dawnSunProgress = 1;
+    }
     const aliveCount = this.getAliveAcorns().length;
     const { score } = computeScoreAndRank(
       aliveCount,
@@ -2064,7 +2183,8 @@ export class GameSimulation {
       this.elapsedTime,
       outcome,
       this.difficulty,
-      this.bossStuns
+      this.bossStuns,
+      this.victoryReason
     );
     if (score > this.bestScore) {
       this.bestScore = score;
@@ -2073,7 +2193,9 @@ export class GameSimulation {
       this.bestEndlessTime = Math.floor(this.elapsedTime);
     }
     if (outcome === 'victory') {
-      this.callbacks.onVictory?.();
+      if (this.victoryReason !== 'dawn') {
+        this.callbacks.onVictory?.();
+      }
     } else {
       this.callbacks.onDefeat?.();
     }
@@ -2126,14 +2248,18 @@ export class GameSimulation {
       this.elapsedTime,
       this.outcome,
       this.difficulty,
-      this.bossStuns
+      this.bossStuns,
+      this.victoryReason
     );
     return {
       phase: this.phase,
       outcome: this.outcome,
+      victoryReason: this.victoryReason,
+      dawnCelebration: this.dawnCelebrationTimer > 0,
       difficulty: this.difficulty,
       aliveAcorns,
       rescuedAcorns: this.rescuedAcorns,
+      forestSurvivors: this.forestSurvivors,
       initialAcorns: INITIAL_ACORN_COUNT,
       eatenAcorns: this.eatenAcorns,
       elapsedTime: this.elapsedTime,

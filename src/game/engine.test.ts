@@ -134,6 +134,7 @@ test('sanctuary gate opens at extraction time and rescues acorns to trigger vict
   assert.equal(sim.rescuedAcorns, INITIAL_ACORN_COUNT);
   assert.equal(sim.phase, 'gameover');
   assert.equal(sim.outcome, 'victory');
+  assert.equal(sim.victoryReason, 'burrow');
 });
 
 test('obstacle push and arena clamp keep actors inside bounds', () => {
@@ -473,6 +474,42 @@ test('endless mode disables sanctuary gate, scales waves indefinitely, and recor
   assert.equal(sim.phase, 'gameover');
   assert.equal(sim.outcome, 'defeat');
   assert.ok(sim.bestEndlessTime >= 65);
+});
+
+test('surviving extraction timer outside burrow triggers special dawn victory cutscene and dawn outcome', () => {
+  const sim = new GameSimulation();
+  sim.startRun('normal');
+  sim.elapsedTime = EXTRACTION_START_TIME - 0.02;
+  sim.step(0.03, neutralInput());
+  assert.equal(sim.gate.active, true);
+
+  // Move acorns away from the gate and spawn a predator to verify retreat during cutscene
+  const squirrel = sim.spawnPredator('squirrel', sim.guideX + 80, sim.guideY);
+  sim.extractionTimeLeft = 0.01;
+  sim.step(0.02, neutralInput());
+
+  assert.equal(sim.phase, 'playing');
+  assert.ok(sim.dawnCelebrationTimer > 1.5);
+  assert.equal(sim.victoryReason, 'dawn');
+  assert.equal(sim.gate.active, false);
+  assert.equal(squirrel.state, 'stunned');
+  assert.ok(Math.hypot(squirrel.vx, squirrel.vy) > 400);
+
+  // Step through the 1.85s sunrise cutscene
+  for (let i = 0; i < 45; i++) {
+    sim.step(0.05, neutralInput());
+  }
+
+  assert.equal(sim.phase, 'gameover');
+  assert.equal(sim.outcome, 'victory');
+  assert.equal(sim.victoryReason, 'dawn');
+  assert.equal(sim.forestSurvivors, INITIAL_ACORN_COUNT);
+  assert.equal(sim.rescuedAcorns, INITIAL_ACORN_COUNT);
+  assert.equal(sim.dawnSunProgress, 1);
+
+  const dawnScore = computeScoreAndRank(0, INITIAL_ACORN_COUNT, 90, 'victory', 'normal', 0, 'dawn').score;
+  const burrowScore = computeScoreAndRank(0, INITIAL_ACORN_COUNT, 90, 'victory', 'normal', 0, 'burrow').score;
+  assert.ok(dawnScore > burrowScore);
 });
 
 

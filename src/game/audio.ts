@@ -164,6 +164,32 @@ class SoundEngine {
     });
   }
 
+  public playDawnVictory(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 987.77, 1174.66, 1567.98];
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const shimmer = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      shimmer.type = 'sine';
+      const t = now + i * 0.085;
+      osc.frequency.setValueAtTime(freq, t);
+      shimmer.frequency.setValueAtTime(freq * 2, t);
+      gain.gain.setValueAtTime(0.11, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+      osc.connect(gain);
+      shimmer.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      shimmer.start(t);
+      osc.stop(t + 0.56);
+      shimmer.stop(t + 0.56);
+    });
+  }
+
   public playDefeat(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;

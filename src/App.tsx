@@ -99,6 +99,7 @@ export default function App() {
         onRescue: () => soundEngine.playRescue(),
         onGateOpen: () => soundEngine.playGateOpen(),
         onVictory: () => soundEngine.playVictory(),
+        onDawnVictory: () => soundEngine.playDawnVictory(),
         onDefeat: () => soundEngine.playDefeat(),
       },
       loadBestScore(),
@@ -354,6 +355,7 @@ export default function App() {
     let lastWindSec = Math.ceil(sim.windBoostTimer);
     let lastInMud = sim.inMud;
     let lastBossStuns = sim.bossStuns;
+    let lastDawnCelebration = sim.dawnCelebrationTimer > 0;
     let lastSecond = -1;
     let lastDashPct = -1;
     let lastShockPct = -1;
@@ -440,6 +442,7 @@ export default function App() {
       const bossActiveNow = sim.predators.some((p) => p.kind === 'boss');
       const goldenSecNow = Math.ceil(sim.goldenInvulnTimer);
       const windSecNow = Math.ceil(sim.windBoostTimer);
+      const dawnCelebrationNow = sim.dawnCelebrationTimer > 0;
       if (
         aliveNow !== lastAlive ||
         sim.rescuedAcorns !== lastRescued ||
@@ -452,7 +455,8 @@ export default function App() {
         goldenSecNow !== lastGoldenSec ||
         windSecNow !== lastWindSec ||
         sim.inMud !== lastInMud ||
-        sim.bossStuns !== lastBossStuns
+        sim.bossStuns !== lastBossStuns ||
+        dawnCelebrationNow !== lastDawnCelebration
       ) {
         lastAlive = aliveNow;
         lastRescued = sim.rescuedAcorns;
@@ -466,6 +470,7 @@ export default function App() {
         lastWindSec = windSecNow;
         lastInMud = sim.inMud;
         lastBossStuns = sim.bossStuns;
+        lastDawnCelebration = dawnCelebrationNow;
         pausedDrawn = false;
         syncHudSnapshot();
       }

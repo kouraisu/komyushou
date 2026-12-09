@@ -98,7 +98,9 @@ export const GameHud: React.FC<GameHudProps> = ({
         <div className="wood-plaque rounded-lg px-2.5 py-1.5 sm:px-5 sm:py-2 flex flex-col items-center sm:min-w-[180px] shrink-0">
           <div
             className={`text-[10px] sm:text-xs font-bold whitespace-nowrap ${
-              hud.extractionActive
+              hud.dawnCelebration
+                ? 'text-[#fde047]'
+                : hud.extractionActive
                 ? 'text-[#6ee7b7]'
                 : hud.bossActive
                 ? 'text-[#fda4af]'
@@ -107,7 +109,9 @@ export const GameHud: React.FC<GameHudProps> = ({
                 : 'text-[#fbbf24]'
             }`}
           >
-            {isEndless
+            {hud.dawnCelebration
+              ? '夜明け到来！森に朝日が差し込んだ'
+              : isEndless
               ? hud.bossActive
                 ? 'エンドレス · 森のヌシ出現中'
                 : `エンドレス · 第${hud.wave}波`
@@ -117,17 +121,23 @@ export const GameHud: React.FC<GameHudProps> = ({
               ? 'ボス戦 · 攻撃をよけ続けろ'
               : `第${hud.wave}波 · 逃げ切れ`}
           </div>
-          <div className="flex items-baseline gap-1 sm:gap-1.5 mt-0.5">
-            <span className="text-[10px] sm:text-[11px] text-[#d6cba8] whitespace-nowrap">
-              {isEndless ? '生存記録' : hud.extractionActive ? '閉鎖まで' : '巣穴まで'}
-            </span>
-            <span
-              ref={timerTextRef}
-              className="font-mono-num text-base sm:text-xl font-bold text-[#fef3c7] leading-none"
-            >
-              {initialSeconds}秒
-            </span>
-          </div>
+          {hud.dawnCelebration ? (
+            <div className="text-[11px] sm:text-xs font-bold text-[#fef3c7] mt-0.5 whitespace-nowrap">
+              天敵たちが森の奥へ逃げ帰っていく…
+            </div>
+          ) : (
+            <div className="flex items-baseline gap-1 sm:gap-1.5 mt-0.5">
+              <span className="text-[10px] sm:text-[11px] text-[#d6cba8] whitespace-nowrap">
+                {isEndless ? '生存記録' : hud.extractionActive ? '閉鎖まで' : '巣穴まで'}
+              </span>
+              <span
+                ref={timerTextRef}
+                className="font-mono-num text-base sm:text-xl font-bold text-[#fef3c7] leading-none"
+              >
+                {initialSeconds}秒
+              </span>
+            </div>
+          )}
           {(hud.goldenInvulnLeft > 0 ||
             hud.windBoostLeft > 0 ||
             hud.inMud ||
@@ -198,7 +208,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       </div>
 
       {/* Bottom Controls: Mobile Stick + Action Cluster OR Desktop Action Gauges */}
-      {isMobileControls ? (
+      {hud.dawnCelebration ? null : isMobileControls ? (
         <MobileControls
           hud={hud}
           dashBarRef={dashBarRef}
